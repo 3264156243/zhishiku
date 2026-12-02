@@ -180,20 +180,22 @@ public class NoteService {
             id,
             account.id());
     if (note.version() != expectedVersion) throw ApiException.conflict();
-    String title = note.title().replaceAll("[\\r\\n\\p{Cntrl}]", " ");
+    String title = note.title().replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ");
     String safe = title.replaceAll("[\\\\/:*?\"<>|]", "_").strip();
     safe =
         safe.codePoints()
-            .limit(80)
+            // At most 220 UTF-8 bytes, leaving room for the prefix, ID and extension.
+            .limit(55)
             .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
             .toString();
     String appendix = originMarkdown(origins.detail(actor, id));
     byte[] bytes =
-        ("# " + title + "\n\n" + note.content() + "\n" + appendix)
+        ("# " + literal(title) + "\n\n" + note.content() + "\n" + appendix)
             .getBytes(java.nio.charset.StandardCharsets.UTF_8);
     accounts.require(actor);
     // Export literal Markdown only; never resolve or bundle links, attachments or documents.
-    var output = target.begin("笔记-" + id + "-" + safe + ".md", bytes.length);
+    var output =
+        target.begin("笔记-" + id + (safe.isBlank() ? "" : "-" + safe) + ".md", bytes.length);
     output.write(bytes);
     output.flush();
     audit.record(actor, "NOTE_MARKDOWN_EXPORTED", "NOTE", id + ":" + note.version());

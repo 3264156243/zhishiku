@@ -387,6 +387,29 @@ class NoteOrganizationTest {
   }
 
   @Test
+  void markdownKeepsLiteralMultilingualTitleAndUsesPortableFilename() throws Exception {
+    var title = "审阅,\n[记录]:/\\\u202E" + "📎".repeat(78);
+    String body = "|条目|状态|\n|---|---|\n|资料|已核对|";
+    long id = notes.create(owner, title, body);
+    var output = new ByteArrayOutputStream();
+    notes.exportMarkdown(
+        owner,
+        id,
+        0,
+        (name, length) -> {
+          assertTrue(name.startsWith("笔记-" + id + "-"));
+          assertTrue(name.endsWith(".md"));
+          assertTrue(name.getBytes(StandardCharsets.UTF_8).length < 255);
+          assertFalse(name.matches(".*[\\\\/:*?\"<>|\\p{Cc}\\p{Cf}].*"));
+          return output;
+        });
+    String markdown = output.toString(StandardCharsets.UTF_8);
+    assertTrue(markdown.startsWith("# 审阅, \\[记录\\]:/"));
+    assertTrue(markdown.contains("\n\n" + body + "\n"));
+    assertFalse(markdown.contains("\u202E"));
+  }
+
+  @Test
   void revocationBlocksEditedContentHistorySearchAndExport() throws Exception {
     var saved = saved(owner);
     notes.update(owner, saved.id(), "派生秘密标题", "手动整理后的派生秘密内容", 0);
@@ -630,6 +653,99 @@ class NoteOrganizationTest {
                 .content(body))
         .andExpect(status().isConflict());
     assertEquals(3, notes.history(owner, note).size());
+  }
+
+  @Test
+  void writingPreflightUsesSavedUnicodeSelectionWithoutEchoOrSideEffects() throws Exception {
+    notes.update(owner, note, "不回显的标题", "前😀后\n不回显的正文", 0);
+    String request =
+        """
+        {"version":1,"startUtf16":1,"endUtf16":4,"operation":"TRANSLATE","targetLanguage":"en"}
+        """;
+    int revisions = notes.history(owner, note).size();
+    Long calls =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM model_call WHERE user_id=?", Long.class, uid(owner));
+
+    mvc.perform(writingRequest(owner, note, request).with(csrf()))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.version").value(1))
+        .andExpect(jsonPath("$.startUtf16").value(1))
+        .andExpect(jsonPath("$.endUtf16").value(4))
+        .andExpect(jsonPath("$.characters").value(2))
+        .andExpect(jsonPath("$.operation").value("TRANSLATE"))
+        .andExpect(jsonPath("$.targetLanguage").value("en"))
+        .andExpect(jsonPath("$.content").doesNotExist())
+        .andExpect(jsonPath("$.selection").doesNotExist())
+        .andExpect(jsonPath("$.title").doesNotExist())
+        .andExpect(jsonPath("$.token").doesNotExist());
+
+    assertEquals(1, notes.get(owner, note).version());
+    assertEquals(revisions, notes.history(owner, note).size());
+    assertEquals(
+        calls,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM model_call WHERE user_id=?", Long.class, uid(owner)));
+  }
+
+  @Test
+  void writingPreflightRejectsStaleVersionAndUntrustedCoordinates() throws Exception {
+    notes.update(owner, note, "选区校验", "　😀" + "字".repeat(4001), 0);
+    for (String invalid :
+        List.of(
+            "{\"version\":1,\"startUtf16\":2,\"endUtf16\":3,\"operation\":\"REPHRASE\"}",
+            "{\"version\":1,\"startUtf16\":0,\"endUtf16\":1,\"operation\":\"REPHRASE\"}",
+            "{\"version\":1,\"startUtf16\":3,\"endUtf16\":4004,\"operation\":\"SUMMARIZE\"}",
+            "{\"version\":1,\"startUtf16\":3,\"endUtf16\":4005,\"operation\":\"EXPAND\"}",
+            "{\"version\":1.0,\"startUtf16\":1,\"endUtf16\":3,\"operation\":\"REPHRASE\"}",
+            "{\"version\":1,\"startUtf16\":1,\"endUtf16\":3,\"operation\":\"OTHER\"}",
+            "{\"version\":1,\"startUtf16\":1,\"endUtf16\":3,\"operation\":\"TRANSLATE\"}",
+            "{\"version\":1,\"startUtf16\":1,\"endUtf16\":3,\"operation\":\"REPHRASE\",\"targetLanguage\":\"en\"}",
+            "{\"version\":1,\"startUtf16\":1,\"endUtf16\":3,\"operation\":\"REPHRASE\",\"text\":\"任意文本\"}")) {
+      mvc.perform(writingRequest(owner, note, invalid).with(csrf()))
+          .andExpect(status().isBadRequest());
+    }
+    mvc.perform(
+            writingRequest(
+                    owner,
+                    note,
+                    "{\"version\":0,\"startUtf16\":1,\"endUtf16\":3,\"operation\":\"REPHRASE\"}")
+                .with(csrf()))
+        .andExpect(status().isConflict());
+  }
+
+  @Test
+  void writingPreflightRequiresCsrfOwnerAndCurrentOriginPermission() throws Exception {
+    var derived = saved(owner);
+    String request =
+        "{\"version\":"
+            + derived.version()
+            + ",\"startUtf16\":0,\"endUtf16\":1,\"operation\":\"EXPAND\"}";
+    mvc.perform(writingRequest(owner, derived.id(), request)).andExpect(status().isForbidden());
+    mvc.perform(writingRequest(admin, derived.id(), request).with(csrf()))
+        .andExpect(status().isNotFound());
+    mvc.perform(writingRequest(reader, derived.id(), request).with(csrf()))
+        .andExpect(status().isNotFound());
+    mvc.perform(writingRequest(owner, derived.id(), request).with(csrf()))
+        .andExpect(status().isOk());
+    jdbc.update("UPDATE knowledge_document SET restricted=TRUE WHERE id=?", document);
+    mvc.perform(writingRequest(owner, derived.id(), request).with(csrf()))
+        .andExpect(status().isNotFound());
+  }
+
+  private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder writingRequest(
+      String actor, long id, String request) {
+    var session = new org.springframework.mock.web.MockHttpSession();
+    session.setAttribute(
+        "accountVersion",
+        jdbc.queryForObject(
+            "SELECT auth_version FROM app_user WHERE username=?", Long.class, actor));
+    return post("/api/notes/" + id + "/writing/preflight")
+        .with(user(actor))
+        .session(session)
+        .contentType("application/json")
+        .content(request);
   }
 
   @Test

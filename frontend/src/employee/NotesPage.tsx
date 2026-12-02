@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, History, NotebookPen, Plus, Save, Send } from 'lucide-react'
+import { ArrowLeft, ArrowRight, FolderOpen, History, NotebookPen, Plus, Save, Send } from 'lucide-react'
 import { aborted, client, denied, problem } from './data/api'
 import { ApiError } from './data/protocol'
 import type { Note } from './data/types'
@@ -8,6 +8,8 @@ import { Feedback, Markdown } from './WorkspaceParts'
 import { NoteSubmissionForm, NoteSubmissionHistory } from './NoteSubmissions'
 import { NoteSources } from './NoteSources'
 import type { NoteCitation } from './NoteSources'
+import { NoteFiling, NoteFilters, useNoteFilters } from './NoteOrganization'
+import { NoteExport } from './NoteExport'
 import { clearNoteDraft, readNoteDraft, writeNoteDraft } from './noteDrafts'
 
 export const notesKey = ['notes'] as const
@@ -34,6 +36,9 @@ export function NotesPanel({ notes, noteId, accountId, onSelect, status, unsaved
   const cache = useQueryClient()
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
+  const filters = useNoteFilters(noteId == null)
+  const visibleNotes = !filters.filtered ? notes : filters.searching || filters.search.isError
+    ? [] : filters.search.data?.filter(item => !item.restricted) ?? []
   const locked = useRef(false)
   const detail = useQuery({
     queryKey: noteKey(noteId ?? 0), queryFn: ({ signal }) => client.getNote(noteId!, AbortSignal.any([signal, AbortSignal.timeout(8_000)])),
@@ -75,8 +80,12 @@ export function NotesPanel({ notes, noteId, accountId, onSelect, status, unsaved
         <Plus size={17} />{creating ? '创建中…' : '新建笔记'}
       </button>
       {error && <Feedback error={error} />}
-      {status}
-      {notes.map(item => <button type="button" key={item.id} className="panel-row" onClick={() => onSelect(item.id)}>
+      <NoteFilters state={filters} />
+      {!filters.filtered ? status
+        : filters.searching || filters.search.isPending ? <Feedback loading="正在检索笔记…" />
+          : filters.search.isError ? <Feedback error={problem(filters.search.error)} retry={() => void filters.search.refetch()} />
+            : visibleNotes.length === 0 ? <p className="empty">没有匹配的笔记。</p> : null}
+      {visibleNotes.map(item => <button type="button" key={item.id} className="panel-row" onClick={() => onSelect(item.id)}>
         <NotebookPen size={20} /><span className="tile-copy"><strong>{item.title}</strong>{item.updatedAt && <small>{item.updatedAt.slice(0, 10)}</small>}</span><ArrowRight size={17} />
       </button>)}
     </>}
@@ -106,6 +115,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   const [saving, setSaving] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [pendingRestore, setPendingRestore] = useState<RestoreAttempt>()
+  const [filingOpen, setFilingOpen] = useState(false)
   const [composing, setComposing] = useState(false)
   const [error, setError] = useState('')
   const [conflicted, setConflicted] = useState(false)
@@ -129,6 +139,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   const dirty = differs(draft, base)
   const manual = initial.origin === 'MANUAL'
   const canShow = verified && !revalidating
+  useEffect(() => { if (!canShow) setFilingOpen(false) }, [canShow])
   const changesPending = dirty || composing || saving || restoring || pendingRestore != null || recovery != null
   const previewText = useDeferredValue(draft.content)
   const preview = useMemo(() => previewText
@@ -406,8 +417,14 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
         <button type="button" className="back-link" disabled={saving || editorBlocked || offline || composing || conflicted} onClick={() => void startSubmission()}>
           <Send size={16} />{preparing ? '正在核对版本…' : '提交入库'}
         </button>
+        <button type="button" className="back-link" disabled={!canShow || offline || editorBlocked}
+          onClick={() => setFilingOpen(true)}><FolderOpen size={16} />整理分类</button>
+        <NoteExport note={base} enabled={canShow && !offline && !saving && !editorBlocked && !dirty && !composing && !conflicted}
+          onUnavailable={() => void cache.invalidateQueries({ queryKey: noteKey(id) })} />
       </div>
     </div>
+    {filingOpen && canShow && <NoteFiling id={id} onClose={() => setFilingOpen(false)}
+      onUnavailable={() => void cache.invalidateQueries({ queryKey: noteKey(id) })} />}
     {recovery && <section className="note-conflict" aria-label="草稿恢复">
       <p>此标签页保留了未同步的笔记。恢复后会继续自动保存，如有版本冲突需先处理。</p>
       <div className="contribution-actions">

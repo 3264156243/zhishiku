@@ -54,6 +54,11 @@ export interface Note {
   origin?: string
 }
 
+export type NoteGroupKind = 'FOLDER' | 'TAG'
+export type NoteGroup = { id: number; name: string; kind: NoteGroupKind; version: number }
+export type NoteOrganization = { version: number; folderId: number | null; tagIds: number[] }
+export type NoteSearch = { q: string; folderId?: number; tagId?: number }
+
 export interface NoteOrigin {
   noteId: number
   conversationId: number

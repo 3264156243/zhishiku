@@ -2,6 +2,7 @@ import { previewPath } from '../../reading/OriginalPreview'
 import type { Preview } from '../../reading/OriginalPreview'
 import { ApiError, readGeneration, retrievalBody, scopeParams, searchParams } from './protocol'
 import type { GenerationEvent } from './protocol'
+import type { NoteGroup, NoteGroupKind, NoteOrganization, NoteSearch } from './types'
 import type {
   AccessApplication, AccessTarget, Citation, Conversation, ConversationDetail, DocumentSummary, GenerationRecord, Library,
   CatalogFilter, CursorPage, Favorite, Folder, Note, NoteOrigin, NoteRevision, NoteSubmission, NoteSubmissionTarget, PersonalRequest, PersonalReview, SearchCapabilities,
@@ -181,6 +182,22 @@ export const client = {
   listFolders: (id: number, signal?: AbortSignal) => api<Folder[]>(`/libraries/${id}/folders`, { signal }),
   listTags: (id: number, signal?: AbortSignal) => api<Tag[]>(`/libraries/${id}/tags`, { signal }),
   listNotes: (signal?: AbortSignal) => api<Note[]>('/notes', { signal }),
+  searchNotes: ({ q, folderId, tagId }: NoteSearch, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ q })
+    if (folderId !== undefined) params.set('folderId', String(folderId))
+    if (tagId !== undefined) params.set('tagId', String(tagId))
+    return api<Note[]>(`/notes/search?${params}`, { signal })
+  },
+  noteGroups: (signal?: AbortSignal) => api<NoteGroup[]>('/note-groups', { signal }),
+  createNoteGroup: (kind: NoteGroupKind, name: string, signal: AbortSignal) =>
+    api<NoteGroup>('/note-groups', { ...json('POST', { kind, name }), signal }),
+  renameNoteGroup: (id: number, version: number, name: string, signal: AbortSignal) =>
+    api<NoteGroup>(`/note-groups/${id}`, { ...json('PUT', { version, name }), signal }),
+  deleteNoteGroup: (id: number, version: number, signal: AbortSignal) =>
+    api<void>(`/note-groups/${id}?version=${version}`, { method: 'DELETE', signal }),
+  noteOrganization: (id: number, signal?: AbortSignal) => api<NoteOrganization>(`/notes/${id}/organization`, { signal }),
+  organizeNote: (id: number, value: NoteOrganization, signal: AbortSignal) =>
+    api<NoteOrganization>(`/notes/${id}/organization`, { ...json('PUT', value), signal }),
   getNote: (id: number, signal?: AbortSignal) => api<Note>(`/notes/${id}`, { signal }),
   noteOrigin: (id: number, signal?: AbortSignal) => api<NoteOrigin | null>(`/notes/${id}/origin`, { signal }),
   saveAnswerNote: (conversation: number, turn: number, version: number, signal: AbortSignal) =>
@@ -271,6 +288,27 @@ export const client = {
     result.signal.throwIfAborted()
     if (!blob.size) throw new Error('导出文件为空，请核对会话后重试。')
     return blob
+  },
+  async exportNote(id: number, version: number, signal: AbortSignal) {
+    const result = await request(session, `/notes/${id}/export?version=${version}`, { signal, referrerPolicy: 'origin' })
+    const disposition = result.response.headers.get('Content-Disposition') ?? ''
+    if (!/^attachment\b/i.test(disposition) ||
+        !/^(application\/octet-stream|text\/markdown)\b/i.test(result.response.headers.get('Content-Type') ?? '')) {
+      await result.response.body?.cancel()
+      throw new Error('服务器未返回 Markdown 附件，请重试。')
+    }
+    let filename = `笔记-${id}.md`
+    const encoded = /;\s*filename\*=UTF-8'[^']*'([^;]+)/i.exec(disposition)?.[1]
+    if (encoded) {
+      try {
+        const decoded = decodeURIComponent(encoded.trim())
+        if (/\.md$/i.test(decoded) && !/[\\/:*?"<>|\p{Cc}\p{Cf}]/u.test(decoded)) filename = decoded
+      } catch { /* Keep the safe filename if the header is malformed. */ }
+    }
+    const blob = await result.response.blob()
+    result.signal.throwIfAborted()
+    if (!blob.size) throw new Error('导出文件为空，请重试。')
+    return { blob, filename }
   },
   createConversation: (title: string, libraryIds: number[]) =>
     api<Conversation>('/conversations/scoped', json('POST', { title, libraryIds })),
