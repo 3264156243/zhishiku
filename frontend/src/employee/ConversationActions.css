@@ -1,0 +1,31 @@
+.zhixu-workspace .conversation-history-row { display: flex; align-items: center; border-radius: 8px; }
+.zhixu-workspace .conversation-history-row[aria-current] { background: var(--soft-blue); }
+.zhixu-workspace .history .conversation-history-choice { flex: 1; min-width: 0; width: auto; }
+.zhixu-workspace .conversation-history-choice .conversation-history-label { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.zhixu-workspace .conversation-history-label small { color: var(--muted); font-size: 11px; }
+.zhixu-workspace .history .conversation-history-more { flex: 0 0 44px; width: 44px; justify-content: center; padding: 0; }
+.zhixu-workspace dialog.conversation-actions-panel { inset: 0; margin: auto; width: min(480px, calc(100vw - 32px)); height: fit-content; max-height: calc(100dvh - 32px); border-radius: 14px; }
+.zhixu-workspace .conversation-actions-panel .modal-inner { height: auto; }
+.zhixu-workspace .conversation-actions-body { padding: 20px 22px 22px; overflow: auto; }
+.zhixu-workspace .conversation-managed-title { font-size: 16px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.zhixu-workspace .conversation-managed-hint { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.zhixu-workspace .conversation-action-list { display: flex; flex-direction: column; gap: 4px; margin-top: 18px; }
+.zhixu-workspace .conversation-action-list button { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 10px 12px; border-radius: 8px; text-align: left; font-size: 14px; }
+.zhixu-workspace .conversation-action-list button:not(:disabled):hover { background: var(--soft-blue); color: var(--accent-strong); }
+.zhixu-workspace .conversation-action-list button:disabled { opacity: .55; }
+.zhixu-workspace .conversation-action-list .conversation-delete-action { color: var(--danger-ink); margin-top: 6px; }
+.zhixu-workspace .conversation-delete-action { --danger-ink: #a13c3a; }
+.zhixu-workspace[data-theme="dark"] .conversation-delete-action { --danger-ink: #efaaa4; }
+.zhixu-workspace .conversation-action-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 18px; }
+.zhixu-workspace .conversation-action-footer .primary-button { min-height: 44px; padding: 10px 16px; }
+.zhixu-workspace .conversation-rename-field { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; font-size: 14px; }
+.zhixu-workspace .conversation-rename-field input { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--ink); background: var(--surface); font-size: 16px; }
+.zhixu-workspace .conversation-delete-warning { margin-top: 16px; line-height: 1.7; font-size: 14px; }
+.zhixu-workspace .conversation-delete-confirm { min-height: 44px; padding: 10px 16px; border-radius: 8px; color: white; background: #a13c3a; }
+.zhixu-workspace .conversation-delete-confirm:disabled { opacity: .55; }
+.zhixu-workspace[data-theme="dark"] .conversation-delete-confirm { background: #964c49; }
+.zhixu-workspace .conversation-export-hint { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 18px; }
+@media (max-width: 600px) {
+  .zhixu-workspace .conversation-actions-body { padding: 16px; }
+  .zhixu-workspace dialog.conversation-actions-panel { max-height: calc(100dvh - 20px); }
+}

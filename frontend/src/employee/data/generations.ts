@@ -143,6 +143,9 @@ export function useGenerations() {
       if (attempt) return run(id, () => reconcile(id, attempt, undefined, retry))
     },
     clearIfSaved,
+    discard(id: number) {
+      if (!running.current.has(id)) update(id)
+    },
   }
 }
 

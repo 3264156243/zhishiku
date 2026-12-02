@@ -1,0 +1,7 @@
+.zhixu-workspace .evidence-timing { margin-top: 12px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.zhixu-workspace .evidence-timing summary { cursor: pointer; min-height: 36px; display: list-item; width: fit-content; }
+.zhixu-workspace .evidence-timing p { margin-top: 6px; max-width: 65ch; }
+.zhixu-workspace .evidence-timing ul { margin-block: 10px 0; padding-left: 20px; }
+.zhixu-workspace .evidence-timing li { margin-bottom: 12px; overflow-wrap: anywhere; }
+.zhixu-workspace .evidence-timing li strong, .zhixu-workspace .evidence-timing li span { display: block; }
+.zhixu-workspace .evidence-timing strong { color: var(--ink); font-weight: 600; }

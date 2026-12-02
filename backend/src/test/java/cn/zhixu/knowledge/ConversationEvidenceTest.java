@@ -166,6 +166,71 @@ class ConversationEvidenceTest {
   }
 
   @Test
+  void selectedRealProtocolSourcesPersistExactTimesAndHideThemAfterRevocation() {
+    // Exercise the external protocol boundary without making a provider request or asserting
+    // quality.
+    doReturn(false).when(model).simulated();
+    Instant from = Instant.parse("2020-01-01T00:00:00.123456Z");
+    Instant until = Instant.parse("2099-01-01T00:00:00.234567Z");
+    Instant updated = Instant.parse("2021-02-03T04:05:06.345678Z");
+    assertEquals(
+        1,
+        jdbc.update(
+            "UPDATE document_metadata SET effective_from=?,expires_at=?,updated_at=? WHERE"
+                + " document_id=?",
+            java.sql.Timestamp.from(from),
+            java.sql.Timestamp.from(until),
+            java.sql.Timestamp.from(updated),
+            document));
+    Instant before = Instant.now().minusSeconds(1);
+    long id = create();
+    var turn = last(send(id, 0, "差旅"));
+    var snapshot = turn.evidence().getFirst().timing();
+    assertNotNull(snapshot);
+    assertEquals(from, snapshot.effectiveFrom());
+    assertEquals(until, snapshot.expiresAt());
+    assertEquals(updated, snapshot.metadataUpdatedAt());
+    assertFalse(snapshot.retrievedAt().isBefore(before));
+    assertFalse(snapshot.retrievedAt().isAfter(Instant.now()));
+    var request = org.mockito.ArgumentCaptor.forClass(AnswerModel.Request.class);
+    verify(model).complete(anyString(), request.capture());
+    assertTrue(
+        request
+            .getValue()
+            .businessPrompt()
+            .contains("\"effectiveFrom\":\"2020-01-01T00:00:00.123456Z\""));
+    assertTrue(request.getValue().businessPrompt().contains("\"documentVersion\":2"));
+    assertEquals(turn, last(service.detail(owner, id)));
+    jdbc.update(
+        "UPDATE knowledge_document SET restricted=TRUE,version=version+1 WHERE id=?", document);
+    var hidden = last(service.detail(owner, id)).evidence().getFirst();
+    assertTrue(hidden.unavailable());
+    assertNull(hidden.timing());
+    assertNull(hidden.documentId());
+  }
+
+  @Test
+  void capturedTemporalMetadataDoesNotBypassSourceVersionRevalidation() {
+    doReturn(false).when(model).simulated();
+    long id = create();
+    var captured =
+        service.captureWebRetrieval(owner, id, 0, UUID.randomUUID().toString(), "差旅", null);
+    var prepared =
+        service.finishWebRetrieval(
+            owner,
+            captured,
+            new cn.zhixu.knowledge.search.HybridAnswerRetrieval.QueryVector(
+                captured.query(), null));
+    var generated = service.generateWeb(owner, prepared);
+    var request = org.mockito.ArgumentCaptor.forClass(AnswerModel.Request.class);
+    verify(model).complete(anyString(), request.capture());
+    assertTrue(request.getValue().businessPrompt().contains("\"retrievedAt\""));
+    jdbc.update("UPDATE knowledge_document SET version=version+1 WHERE id=?", document);
+    assertEquals(409, failure(() -> service.commitWeb(owner, prepared, generated, () -> {})));
+    assertTrue(service.detail(owner, id).turns().isEmpty());
+  }
+
+  @Test
   void partiallyUnavailableSourcesRedactWholeAnswerAndHistoricalTotal() {
     publish("差旅另一个来源.txt", "差旅第二份资料");
     long id = create();

@@ -17,6 +17,7 @@ import { favoritesKey, useFavorites } from './FavoriteAction'
 import { QuickSearch, SearchPanel, useSearchHistoryWrite } from './SearchPages'
 import { pageLabel, useWorkspaceNavigation } from './navigation'
 import { AnswerFeedback } from './AnswerFeedback'
+import { ConversationActions } from './ConversationActions'
 import type { QuickSearchReturn, View } from './navigation'
 
 function adminLink(config?: string) {
@@ -57,7 +58,11 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
   const cache = useQueryClient()
   useFavorites(true)
   const noteUnsaved = useRef(false)
+  const managementUnsaved = useRef(false)
+  const managementBusy = useRef(false)
   function allowLeave() {
+    if (managementBusy.current) return false
+    if (managementUnsaved.current && !window.confirm('会话名称尚未保存，确定放弃修改并离开？')) return false
     return !noteUnsaved.current || window.confirm('笔记有未保存或尚未确认的变更。确定离开？')
   }
   const nav = useWorkspaceNavigation(user.id, allowLeave)
@@ -70,6 +75,8 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [accountOpen, setAccountOpen] = useState(false)
   const [quick, setQuick] = useState<{ restore?: QuickSearchReturn }>()
+  const [managedConversation, setManagedConversation] = useState<number>()
+  const managementTrigger = useRef<HTMLButtonElement>(undefined)
   const searchHistory = useSearchHistoryWrite()
   const [creating, setCreating] = useState(false)
   const [errors, setErrors] = useState<Record<number, string>>({})
@@ -101,7 +108,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
     queryFn: ({ signal }) => client.listNotes(signal),
     refetchInterval: view.page === 'notes' ? 10_000 : false,
   })
-  const conversationList = useQuery({ queryKey: ['conversations'], queryFn: ({ signal }) => client.listConversations(signal) })
+  const conversationList = useQuery({ queryKey: ['conversations'], queryFn: ({ signal }) => client.listConversations(signal), refetchInterval: 10_000 })
   const signalQuery = useQuery({
     queryKey: signalsKey, queryFn: ({ signal }) => client.workspaceSignals(signal), refetchInterval: 10_000,
   })
@@ -111,7 +118,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
     enabled: activeId != null,
     refetchInterval: 5_000,
   })
-  const { attempts, send: generate, recheck, clearIfSaved } = useGenerations()
+  const { attempts, send: generate, recheck, clearIfSaved, discard } = useGenerations()
   const draftKey = activeId ?? 0
   const attempt = activeId != null ? attempts[activeId] : undefined
   const detail = detailQuery.isError ? undefined : detailQuery.data
@@ -302,7 +309,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
     }
   }
 
-  useLayoutEffect(() => { setQuick(undefined) }, [nav.key, reader])
+  useLayoutEffect(() => { setQuick(undefined); setManagedConversation(undefined) }, [nav.key, reader])
 
   useLayoutEffect(() => {
     const previous = previouslyReading.current
@@ -359,7 +366,31 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
     conversations, status: conversationStatus, activeId, page: view.page,
     onNew: () => navigate({ page: 'home' }),
     onSelect: (id: number) => navigate({ page: 'chat', id }),
+    onManage: (id: number, trigger: HTMLButtonElement) => {
+      managementTrigger.current = trigger
+      setDrawerOpen(false)
+      setManagedConversation(id)
+    },
     onNavigate: navigate,
+  }
+
+  function closeManagement() {
+    setManagedConversation(undefined)
+    requestAnimationFrame(() => {
+      if (managementTrigger.current?.isConnected) managementTrigger.current.focus()
+      else document.querySelector<HTMLButtonElement>('button[aria-label="打开会话历史"]')?.focus()
+    })
+  }
+
+  function deletedConversation(id: number) {
+    managementBusy.current = false
+    managementUnsaved.current = false
+    discard(id)
+    setDrafts(previous => { const next = { ...previous }; delete next[id]; return next })
+    setErrors(previous => { const next = { ...previous }; delete next[id]; return next })
+    setStopMessages(previous => { const next = { ...previous }; delete next[id]; return next })
+    closeManagement()
+    if (activeId === id) navigate({ page: 'home' })
   }
 
   function submitSearch(input: SearchInput, remember = false) {
@@ -512,6 +543,10 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
       scope={quick.restore?.scope ?? (view.page === 'search' ? nav.search?.libraryIds ?? [] : view.page === 'libraries' && view.id != null ? [view.id] : [])}
       browse={() => { if (view.page !== 'search') navigate({ page: 'search' }) }}
       submit={input => submitSearch(input, true)} onRead={context => openReader({ kind: 'document', id: context.documentId, query: context.query }, context)} />}
+    {managedConversation != null && <ConversationActions key={managedConversation} id={managedConversation}
+      localBusy={!!attempts[managedConversation] && attempts[managedConversation].phase !== 'UNRESOLVED'}
+      hasDraft={!!drafts[managedConversation]?.trim()} onClose={closeManagement} onDeleted={deletedConversation}
+      onDirtyChange={dirty => { managementUnsaved.current = dirty }} onBusyChange={value => { managementBusy.current = value }} />}
   </div>
 }
 

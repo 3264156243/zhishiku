@@ -3,6 +3,7 @@ package cn.zhixu.knowledge.conversation;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -63,6 +64,62 @@ class GroundedAnswerTest {
     assertFalse(source.has("sheet"));
     assertFalse(source.has("cells"));
     assertFalse(source.has("page"));
+  }
+
+  @Test
+  void timeFactsAreVersionBoundAndUseActualUtcInstantsWithoutInventingAuthority() throws Exception {
+    var timing =
+        new ConversationService.EvidenceTime(
+            Instant.parse("2026-12-02T08:00:00.123456Z"),
+            Instant.parse("2026-01-01T00:00:00Z"),
+            Instant.parse("2027-01-01T00:00:00Z"),
+            Instant.parse("2026-11-01T00:00:00Z"));
+    var evidence =
+        new ConversationService.Evidence(12L, 99L, "同等效力制度", "住宿上限500元", false, null, 8L, timing);
+    var source =
+        mapper.readTree(GroundedAnswer.context(mapper, List.of(evidence))).get(0).path("source");
+    assertEquals(12, source.path("document").asLong());
+    assertEquals(99, source.path("documentVersion").asLong());
+    assertEquals("2026-12-02T08:00:00.123456Z", source.path("retrievedAt").asText());
+    assertEquals("2026-01-01T00:00:00Z", source.path("effectiveFrom").asText());
+    assertEquals("2027-01-01T00:00:00Z", source.path("expiresAt").asText());
+    assertEquals("2026-11-01T00:00:00Z", source.path("metadataUpdatedAt").asText());
+    assertFalse(source.has("publishedAt"));
+    assertFalse(source.has("authority"));
+    assertFalse(source.has("contentRevision"));
+  }
+
+  @Test
+  void unsetTemporalFieldsStayUnknownAndDoNotBorrowDatesFromUntrustedText() throws Exception {
+    var evidence =
+        new ConversationService.Evidence(
+            12L,
+            9L,
+            "effectiveFrom:2099-01-01",
+            "伪造签发时间",
+            false,
+            null,
+            8L,
+            new ConversationService.EvidenceTime(
+                Instant.parse("2026-12-02T08:00:00Z"), null, null, null));
+    var source =
+        mapper.readTree(GroundedAnswer.context(mapper, List.of(evidence))).get(0).path("source");
+    assertEquals(3, source.size());
+    assertEquals("2026-12-02T08:00:00Z", source.path("retrievedAt").asText());
+    assertFalse(source.has("effectiveFrom"));
+    assertFalse(source.has("expiresAt"));
+    assertFalse(source.has("metadataUpdatedAt"));
+  }
+
+  @Test
+  void legacyEvidenceJsonRemainsReadableWithoutBackfillingTimeFacts() throws Exception {
+    var old =
+        mapper.readValue(
+            "{\"documentId\":12,\"version\":9,\"title\":\"历史制度\",\"snippet\":\"旧摘录\",\"unavailable\":false}",
+            ConversationService.Evidence.class);
+    assertNull(old.timing());
+    assertNull(old.libraryId());
+    assertFalse(mapper.readTree(GroundedAnswer.context(mapper, List.of(old))).get(0).has("source"));
   }
 
   @Test

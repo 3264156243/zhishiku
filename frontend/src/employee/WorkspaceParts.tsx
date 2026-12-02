@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, ChevronDown, ChevronRight, ClipboardList,
-  FileText, House, LibraryBig, LoaderCircle, MessageSquare, NotebookPen, PanelLeftClose, Plus, Star, X,
+  FileText, House, LibraryBig, LoaderCircle, MessageSquare, MoreHorizontal, NotebookPen, PanelLeftClose, Plus, Star, X,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
@@ -10,6 +10,7 @@ import remarkGfm from 'remark-gfm'
 import type { Conversation, DocumentSummary, Library, Note, Turn } from './data/types'
 import { pageLabel, pathFor } from './navigation'
 import type { Page, View } from './navigation'
+import './EvidenceTiming.css'
 
 export function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>知序</span></div>
@@ -28,13 +29,14 @@ const sidebarPages = [
   ['favorites', Star], ['tasks', ClipboardList],
 ] as const
 
-export function Sidebar({ conversations, status, page, activeId, onNew, onSelect, onNavigate, onClose }: {
+export function Sidebar({ conversations, status, page, activeId, onNew, onSelect, onManage, onNavigate, onClose }: {
   conversations: Conversation[]
   status: ReactNode
   page: Page
   activeId: number | null
   onNew: () => void
   onSelect: (id: number) => void
+  onManage: (id: number, trigger: HTMLButtonElement) => void
   onNavigate: (view: View) => void
   onClose: () => void
 }) {
@@ -56,11 +58,19 @@ export function Sidebar({ conversations, status, page, activeId, onNew, onSelect
       <section className="history" aria-label="会话历史">
         <h2>会话历史</h2>
         {status}
-        {conversations.map(conversation => <button
-          type="button" key={conversation.id} title={conversation.title}
-          aria-current={activeId === conversation.id ? 'true' : undefined}
-          onClick={() => onSelect(conversation.id)}
-        ><MessageSquare /><span>{conversation.title}</span></button>)}
+        {conversations.map(conversation => <div className="conversation-history-row" key={conversation.id}
+          aria-current={activeId === conversation.id ? 'true' : undefined}>
+          <button type="button" className="conversation-history-choice" title={conversation.title}
+            aria-current={activeId === conversation.id ? 'true' : undefined} onClick={() => onSelect(conversation.id)}>
+            <MessageSquare /><span className="conversation-history-label"><span>{conversation.title}</span>
+              {(conversation.state === 'ARCHIVED' || conversation.apiManaged) && <small>{[
+                conversation.state === 'ARCHIVED' ? '已归档' : '', conversation.apiManaged ? 'API 会话' : '',
+              ].filter(Boolean).join(' · ')}</small>}
+            </span>
+          </button>
+          <button type="button" className="conversation-history-more" aria-label={'会话操作：' + conversation.title}
+            onClick={event => onManage(conversation.id, event.currentTarget)}><MoreHorizontal /></button>
+        </div>)}
       </section>
     </div>
   </aside>
@@ -268,6 +278,17 @@ export function AnswerCard({ turn, onCitation }: { turn: Turn; onCitation: (inde
         <span className="tile-copy"><strong>{item.title || '打开原文'}</strong><small>{isFile ? '打开文件' : item.location?.label || '核对原文'}</small></span>
         <ArrowUpRight className="tile-arrow" size={19} />
       </button>)}
+      {!general && evidence.some(({ item }) => item.timing) && <details className="evidence-timing">
+        <summary>引用时效</summary>
+        <p>本轮引用的时间快照；元数据更新时间不代表制度效力或签发时间。</p>
+        <ul>{evidence.filter(({ item }) => item.timing).map(({ item, index }) => <li key={index}>
+          <strong>{item.title}</strong>
+          <span>生效：{item.timing!.effectiveFrom ? <time dateTime={item.timing!.effectiveFrom}>{new Date(item.timing!.effectiveFrom).toLocaleString('zh-CN')}</time> : '未设定'}
+            {' · '}到期：{item.timing!.expiresAt ? <time dateTime={item.timing!.expiresAt}>{new Date(item.timing!.expiresAt).toLocaleString('zh-CN')}</time> : '未设定'}</span>
+          <span>检索：<time dateTime={item.timing!.retrievedAt}>{new Date(item.timing!.retrievedAt).toLocaleString('zh-CN')}</time></span>
+          {item.timing!.metadataUpdatedAt && <span>元数据更新：<time dateTime={item.timing!.metadataUpdatedAt}>{new Date(item.timing!.metadataUpdatedAt).toLocaleString('zh-CN')}</time></span>}
+        </li>)}</ul>
+      </details>}
     </div>
   </div>
 }

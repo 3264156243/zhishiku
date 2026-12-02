@@ -249,6 +249,21 @@ export const client = {
     searchRequest<void>('/search/retrieval/verify', json('POST', { libraryIds, versions, includeInactive: false }), signal, 4_000),
   listConversations: (signal?: AbortSignal) => api<Conversation[]>('/conversations', { signal }),
   getConversation: (id: number, signal?: AbortSignal) => api<ConversationDetail>(`/conversations/${id}`, { signal }),
+  updateConversation: (id: number, value: { version: number; title: string; state: string }, signal: AbortSignal) =>
+    api<Conversation>(`/conversations/${id}`, { ...json('PUT', value), signal }),
+  deleteConversation: (id: number, signal: AbortSignal) => api<void>(`/conversations/${id}`, { method: 'DELETE', signal }),
+  async exportConversation(id: number, version: number, signal: AbortSignal) {
+    const result = await request(session, `/conversations/${id}/export?version=${version}`, { signal, referrerPolicy: 'origin' })
+    if (!/^attachment\b/i.test(result.response.headers.get('Content-Disposition') ?? '') ||
+        !/^(application\/octet-stream|text\/markdown)\b/i.test(result.response.headers.get('Content-Type') ?? '')) {
+      await result.response.body?.cancel()
+      throw new Error('导出响应格式异常，未下载文件。请检查站点代理后重试。')
+    }
+    const blob = await result.response.blob()
+    result.signal.throwIfAborted()
+    if (!blob.size) throw new Error('导出文件为空，请核对会话后重试。')
+    return blob
+  },
   createConversation: (title: string, libraryIds: number[]) =>
     api<Conversation>('/conversations/scoped', json('POST', { title, libraryIds })),
   generations: (id: number, signal?: AbortSignal) => api<GenerationRecord[]>(`/conversations/${id}/generations`, { signal }),

@@ -24,7 +24,12 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest(properties = {"spring.config.import=", "knowledge.bootstrap.password="})
+@SpringBootTest(
+    properties = {
+      "spring.config.import=",
+      "knowledge.bootstrap.password=",
+      "knowledge.answer.query-rewrite-enabled=false"
+    })
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 class ConversationTest {
@@ -32,6 +37,7 @@ class ConversationTest {
   @Autowired ContentService content;
   @Autowired DocumentMetadataService metadata;
   @Autowired ConversationService service;
+  @Autowired cn.zhixu.knowledge.conversation.GenerationAttemptService attempts;
   @Autowired MockMvc mvc;
   @MockitoSpyBean AuditService audit;
   @MockitoSpyBean cn.zhixu.knowledge.conversation.MockAnswerModel answerModel;
@@ -107,6 +113,105 @@ class ConversationTest {
     for (String actor : List.of(owner, reader, outsider)) {
       jdbc.update("DELETE FROM audit_event WHERE actor=?", actor);
       jdbc.update("DELETE FROM app_user WHERE username=?", actor);
+    }
+  }
+
+  @Test
+  void runningGenerationBlocksGovernanceAndExportBeforeOutputBegins() throws Exception {
+    long id = create();
+    long other = create();
+    attempts.begin(owner, id, 0, UUID.randomUUID().toString(), "差旅", null);
+    for (String state : List.of("PREPARING", "GENERATING", "CANCEL_REQUESTED")) {
+      jdbc.update("UPDATE conversation_generation SET state=? WHERE conversation_id=?", state, id);
+      assertEquals(409, failure(() -> service.update(owner, id, 0, "不得改名", "ARCHIVED")));
+      assertEquals(409, failure(() -> service.delete(owner, id)));
+      assertEquals(409, failure(() -> service.delete(owner, null)));
+      var started = new java.util.concurrent.atomic.AtomicBoolean();
+      var rejected =
+          assertThrows(
+              ApiException.class,
+              () ->
+                  service.export(
+                      owner,
+                      id,
+                      0,
+                      (name, size) -> {
+                        started.set(true);
+                        return new ByteArrayOutputStream();
+                      }));
+      assertEquals(409, rejected.status);
+      assertFalse(started.get());
+      assertEquals(0, service.detail(owner, id).conversation().version());
+      assertEquals("ACTIVE", service.detail(owner, id).conversation().state());
+      assertEquals(0, service.detail(owner, other).conversation().version());
+    }
+    assertEquals(1, service.update(owner, other, 0, "独立会话仍可整理", "ARCHIVED").version());
+  }
+
+  @Test
+  void terminalAndExpiredAttemptsDoNotPermanentlyBlockConversationManagement() throws Exception {
+    long id = create();
+    attempts.begin(owner, id, 0, UUID.randomUUID().toString(), "差旅", null);
+    jdbc.update(
+        "UPDATE conversation_generation SET deadline_at=? WHERE conversation_id=?",
+        java.sql.Timestamp.from(Instant.now().minusSeconds(1)),
+        id);
+    var updated = service.update(owner, id, 0, "已结束的会话", "ARCHIVED");
+    var output = new ByteArrayOutputStream();
+    service.export(owner, id, updated.version(), (name, size) -> output);
+    assertTrue(output.toString(StandardCharsets.UTF_8).contains("已结束的会话"));
+    service.delete(owner, id);
+    assertEquals(404, failure(() -> service.detail(owner, id)));
+    long ended = create();
+    attempts.begin(owner, ended, 0, UUID.randomUUID().toString(), "差旅", null);
+    jdbc.update("UPDATE conversation_generation SET state='FAILED' WHERE conversation_id=?", ended);
+    assertEquals(1, service.update(owner, ended, 0, "可重新整理", "ACTIVE").version());
+    service.delete(owner, ended);
+  }
+
+  @Test
+  void deleteWaitsForGenerationAdmissionAndThenRejectsWithoutErasingTheConversation()
+      throws Exception {
+    long id = create();
+    var admitted = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var deleting = new CountDownLatch(1);
+    org.mockito.Mockito.doAnswer(
+            invocation -> {
+              if ("GENERATION_STARTED".equals(invocation.getArgument(1))) {
+                admitted.countDown();
+                if (!release.await(5, TimeUnit.SECONDS))
+                  throw new IllegalStateException("Admission fixture timed out");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(audit)
+        .record(
+            org.mockito.ArgumentMatchers.eq(owner),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any());
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var begin =
+          pool.submit(() -> attempts.begin(owner, id, 0, UUID.randomUUID().toString(), "差旅", null));
+      assertTrue(admitted.await(5, TimeUnit.SECONDS));
+      var removal =
+          pool.submit(
+              () -> {
+                deleting.countDown();
+                return failure(() -> service.delete(owner, id));
+              });
+      assertTrue(deleting.await(2, TimeUnit.SECONDS));
+      try {
+        assertThrows(TimeoutException.class, () -> removal.get(150, TimeUnit.MILLISECONDS));
+      } finally {
+        release.countDown();
+      }
+      assertNotNull(begin.get(5, TimeUnit.SECONDS));
+      assertEquals(409, removal.get(5, TimeUnit.SECONDS));
+      assertEquals(id, service.detail(owner, id).conversation().id());
+    } finally {
+      release.countDown();
     }
   }
 

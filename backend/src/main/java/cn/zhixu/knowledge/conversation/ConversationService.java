@@ -42,6 +42,10 @@ public class ConversationService {
       boolean apiManaged,
       List<Long> scopeLibraries) {}
 
+  /** Time facts captured for the selected, version-bound source; not an authority ranking. */
+  public record EvidenceTime(
+      Instant retrievedAt, Instant effectiveFrom, Instant expiresAt, Instant metadataUpdatedAt) {}
+
   public record Evidence(
       Long documentId,
       Long version,
@@ -49,7 +53,19 @@ public class ConversationService {
       String snippet,
       boolean unavailable,
       CitationLocator.Location location,
-      Long libraryId) {
+      Long libraryId,
+      EvidenceTime timing) {
+    public Evidence(
+        Long documentId,
+        Long version,
+        String title,
+        String snippet,
+        boolean unavailable,
+        CitationLocator.Location location,
+        Long libraryId) {
+      this(documentId, version, title, snippet, unavailable, location, libraryId, null);
+    }
+
     public Evidence(
         Long documentId, Long version, String title, String snippet, boolean unavailable) {
       this(documentId, version, title, snippet, unavailable, null, null);
@@ -896,6 +912,8 @@ public class ConversationService {
                                 item.libraryId()))
                     .toList());
     List<Evidence> evidence = new ArrayList<>();
+    var sourceTimes = new HashMap<Long, EvidenceTime>();
+    Instant retrievedAt = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     String prior = historyPrompt(history);
     int budget = parameters.contextBudget() - prior.codePointCount(0, prior.length());
     evidenceSelection:
@@ -908,6 +926,22 @@ public class ConversationService {
               ? captureSummary(actor, item, query, 40)
               : captureEvidenceSet(actor, item, query, question, external && !fileLookup);
       for (var capture : captures) {
+        if (external && !fileLookup) {
+          var timing =
+              sourceTimes.computeIfAbsent(
+                  item.id(),
+                  document -> captureEvidenceTime(actor, document, item.version(), retrievedAt));
+          capture =
+              new Evidence(
+                  capture.documentId(),
+                  capture.version(),
+                  capture.title(),
+                  capture.snippet(),
+                  capture.unavailable(),
+                  capture.location(),
+                  capture.libraryId(),
+                  timing);
+        }
         if (evidence.contains(capture)) continue;
         evidence.add(capture);
         String candidate = encodeEvidence(evidence, external);
@@ -941,6 +975,30 @@ public class ConversationService {
             answerScope,
             history,
             assistant));
+  }
+
+  private EvidenceTime captureEvidenceTime(
+      String actor, long document, long version, Instant retrievedAt) {
+    content.requireReadable(document, user(actor));
+    var rows =
+        jdbc.query(
+            "SELECT dm.effective_from,dm.expires_at,dm.updated_at FROM knowledge_document d LEFT"
+                + " JOIN document_metadata dm ON dm.document_id=d.id WHERE d.id=? AND d.version=?",
+            (row, index) -> {
+              var from = row.getObject("effective_from", LocalDateTime.class);
+              var until = row.getObject("expires_at", LocalDateTime.class);
+              var updated = row.getTimestamp("updated_at");
+              return new EvidenceTime(
+                  retrievedAt,
+                  from == null ? null : from.toInstant(ZoneOffset.UTC),
+                  until == null ? null : until.toInstant(ZoneOffset.UTC),
+                  updated == null ? null : updated.toInstant());
+            },
+            document,
+            version);
+    if (rows.size() != 1) throw ApiException.conflict();
+    content.requireReadable(document, user(actor));
+    return rows.getFirst();
   }
 
   private String encodeEvidence(List<Evidence> evidence, boolean external) {
@@ -1316,6 +1374,7 @@ public class ConversationService {
   public Conversation update(String actor, long id, long version, String title, String state) {
     var c = owned(actor, id, true);
     if (c.version() != version) throw ApiException.conflict();
+    ensureNoActiveGeneration(user(actor), id);
     if (!List.of("ACTIVE", "ARCHIVED").contains(state == null ? "" : state))
       throw new ApiException(400, "会话状态无效");
     jdbc.update(
@@ -1332,12 +1391,32 @@ public class ConversationService {
   public void delete(String actor, Long id) {
     long uid = user(actor);
     jdbc.queryForObject("SELECT id FROM app_user WHERE id=? FOR UPDATE", Long.class, uid);
+    ensureNoActiveGeneration(uid, id);
     // Owner can also erase conversations whose library is no longer accessible.
     if (id == null) jdbc.update("DELETE FROM knowledge_conversation WHERE owner_id=?", uid);
     else if (jdbc.update("DELETE FROM knowledge_conversation WHERE id=? AND owner_id=?", id, uid)
         != 1) throw ApiException.hidden();
     audit.record(actor, "CONVERSATION_REMOVED", "USER", uid);
     user(actor);
+  }
+
+  private void ensureNoActiveGeneration(long owner, Long conversation) {
+    // Caller holds the conversation row (update/export), or the owner row (delete).
+    // Admission takes owner then conversation, so a new attempt cannot cross this check.
+    // Expired attempts cannot commit and must not keep an abandoned conversation locked forever.
+    var args = new ArrayList<Object>();
+    args.add(owner);
+    args.add(
+        java.sql.Timestamp.from(clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS)));
+    if (conversation != null) args.add(conversation);
+    long active =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM conversation_generation WHERE owner_id=?"
+                + " AND state IN ('PREPARING','GENERATING','CANCEL_REQUESTED') AND deadline_at>?"
+                + (conversation == null ? "" : " AND conversation_id=?"),
+            Long.class,
+            args.toArray());
+    if (active > 0) throw new ApiException(409, "会话仍在生成，请先等待完成或停止生成后再管理会话");
   }
 
   private List<Evidence> decode(String json) {
@@ -1895,6 +1974,7 @@ public class ConversationService {
       throws IOException {
     var c = owned(actor, id, true);
     if (c.version() != version) throw ApiException.conflict();
+    ensureNoActiveGeneration(user(actor), id);
     var d = view(actor, c);
     var body = new StringBuilder("# ").append(md(c.title())).append("\n\n");
     for (var t : d.turns()) {

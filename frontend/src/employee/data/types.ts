@@ -69,6 +69,12 @@ export interface Evidence {
   title: string | null
   unavailable: boolean
   location: CitationLocation | null
+  timing?: {
+    retrievedAt: string
+    effectiveFrom: string | null
+    expiresAt: string | null
+    metadataUpdatedAt: string | null
+  } | null
 }
 
 export interface Turn {
