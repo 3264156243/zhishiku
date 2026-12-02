@@ -1,0 +1,26 @@
+.zhixu-workspace {
+  .info-modal.note-attachment-modal { width: min(570px, 100% - 32px); max-height: min(86dvh, 660px); }
+  .note-attachment-body { display: grid; gap: 18px; }
+  .panel-body.note-attachment-body h3 { font-size: 14px; margin: 0 0 8px; }
+  .note-attachment-body p { margin: 8px 0; }
+  .note-attachment-list { list-style: none; padding: 0; margin: 0; }
+  .note-attachment-list li {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px 12px;
+    padding: 4px 0; border-bottom: 1px solid var(--line);
+  }
+  .note-attachment-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+  .note-attachment-title > svg { margin-top: 3px; flex: 0 0 auto; color: var(--muted); }
+  .note-attachment-title span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+  .note-attachment-title strong { font-size: 14px; }
+  .note-attachment-title small, .note-attachment-export small { color: var(--muted); }
+  .note-attachment-list button { flex: 0 0 auto; white-space: nowrap; }
+  .note-attachment-buttons, .note-attachment-export { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+  .note-attachment-buttons { flex: 0 0 auto; }
+  .note-attachment-export { margin-top: 4px; }
+  .note-attachment-search { position: relative; display: block; color: var(--muted); }
+  .note-attachment-search svg { position: absolute; inset: 13px auto auto 12px; pointer-events: none; }
+  .note-attachment-search > input[type="search"] {
+    width: 100%; min-width: 0; min-height: 44px; padding: 7px 12px 7px 38px; border: 1px solid var(--line);
+    border-radius: 7px; color: var(--ink); background: var(--surface); font: inherit; font-size: 16px;
+  }
+}

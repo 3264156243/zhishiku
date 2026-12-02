@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import cn.zhixu.knowledge.audit.AuditService;
 import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.content.ContentService;
+import cn.zhixu.knowledge.content.RevisionService;
 import cn.zhixu.knowledge.conversation.ConversationService;
 import cn.zhixu.knowledge.notes.*;
 import java.io.*;
@@ -32,6 +33,8 @@ class NoteOrganizationTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired ContentService content;
   @Autowired NoteService notes;
+  @Autowired NoteAttachmentService attachments;
+  @Autowired RevisionService revisions;
   @Autowired NoteOrganizationService groups;
   @Autowired NoteOriginService origins;
   @Autowired ConversationNoteService conversion;
@@ -137,6 +140,46 @@ class NoteOrganizationTest {
     long otherNote = notes.create(reader, "另一笔记", "");
     assertEquals(404, failure(() -> groups.assign(reader, otherNote, 0, f.id(), List.of())));
     assertEquals(404, failure(() -> notes.search(reader, "", f.id(), null)));
+  }
+
+  @Test
+  void attachmentPinsTheHistoricalOriginalAndUsesItsOwnMutationVersion() throws IOException {
+    var published = content.read(owner, document);
+    var added = attachments.add(owner, note, 0, document, published.contentRevision());
+    var attachment = added.attachments().getFirst();
+    assertEquals(1, added.version());
+    assertEquals(added, attachments.add(owner, note, 1, document, published.contentRevision()));
+    assertEquals(
+        409, failure(() -> attachments.add(owner, note, 0, document, published.contentRevision())));
+    assertEquals(0, notes.get(owner, note).version());
+
+    long next =
+        revisions.create(
+            owner,
+            document,
+            published.version(),
+            "修订资料.txt",
+            "新版本资料".getBytes(StandardCharsets.UTF_8),
+            "更新");
+    assertEquals(404, failure(() -> attachments.add(owner, note, 1, document, next)));
+    revisions.transition(owner, document, next, 0, "submit");
+    revisions.transition(reader, document, next, 1, "approve");
+    assertEquals(next, content.read(owner, document).contentRevision());
+
+    var body = new ByteArrayOutputStream();
+    attachments.download(
+        owner,
+        note,
+        attachment.id(),
+        (filename, length) -> {
+          assertEquals("差旅保密制度.txt", filename);
+          return body;
+        });
+    assertEquals("差旅秘密正文", body.toString(StandardCharsets.UTF_8));
+    assertEquals(409, failure(() -> attachments.remove(owner, note, attachment.id(), 0)));
+    var removed = attachments.remove(owner, note, attachment.id(), 1);
+    assertEquals(2, removed.version());
+    assertTrue(removed.attachments().isEmpty());
   }
 
   @Test

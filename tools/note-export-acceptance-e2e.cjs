@@ -9,8 +9,11 @@ const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '..');
 const run = path.resolve(process.argv[2] || '');
 const selected = process.argv[3];
+const attachmentAcceptance = process.argv[4] === '--with-attachments'
+  ? require('./note-attachment-acceptance-e2e.cjs') : null;
 assert(run.startsWith(path.join(root, '.local') + path.sep), 'Use a private isolated case directory');
 assert(/^050-0[123]$/.test(selected), 'Choose an original TC-050 case');
+assert(!attachmentAcceptance || selected !== '050-02', 'Attachment acceptance extends TC-050-01 and TC-050-03');
 const caseId = 'TC-' + selected;
 const modules = process.env.PLAYWRIGHT_MODULE || path.join(
   fs.readFileSync(path.join(root, '.local/p5-current-acceptance-path.txt'), 'utf8').trim(),
@@ -35,7 +38,7 @@ const table = '## 核对结果\n\n| 条目 | 状态 |\n| --- | --- |\n| ' + keyw
 const sourceTitle = '导出来源核验资料';
 const sourceMarker = '合成原文边界标记八七三';
 const question = sourceTitle;
-const unmet = selected === '050-01'
+const unmet = attachmentAcceptance ? [] : selected === '050-01'
   ? ['受控笔记附件说明尚无产品入口，未按原附件条件执行']
   : selected === '050-03'
     ? ['笔记附件及独立附件权限尚无产品入口，未执行受限附件实物打包条件']
@@ -164,7 +167,13 @@ async function sourcedNote(admin, owner) {
   await call(owner, 'post', documentRoute + '/transition', { version: draft.version, action: 'submit' });
   const submitted = await call(admin, 'get', documentRoute);
   await call(admin, 'post', documentRoute + '/transition', { version: submitted.version, action: 'approve' });
-  const source = await call(admin, 'get', documentRoute);
+  let source = await call(admin, 'get', documentRoute);
+  if (attachmentAcceptance) {
+    await call(admin, 'put', documentRoute + '/access', {
+      version: source.version, restricted: true, userIds: [owner.user.id, admin.user.id],
+    });
+    source = await call(admin, 'get', documentRoute);
+  }
   const conversation = await call(owner, 'post', '/conversations', { libraryId: library.id, title: '合成引用问答' });
   const answered = await call(owner, 'post', '/conversations/' + conversation.id + '/turns', {
     question, version: conversation.version, requestId: randomUUID(),
@@ -305,11 +314,19 @@ async function organize(admin, owner) {
   assert.deepEqual((await call(owner, 'get', matching)).map(item => item.id), [note.id]);
   await screenshot(page, 'classification-filter-results');
   await button(page, new RegExp('^' + title)).click();
+  const attachment = attachmentAcceptance
+    ? await attachmentAcceptance.attachAndDownload({ page, note, admin, owner, call, audit, screenshot, responseFor, track })
+    : null;
   const downloaded = await downloadNote(page, note);
   assert(downloaded.markdown.startsWith('# ' + title + '\n\n'));
   assert(downloaded.markdown.includes('AI来源标记：模拟模型'));
   assert(downloaded.markdown.includes('来源：' + sourceTitle + '；资料ID：' + source.id + '；版本：' + source.version));
   assert(downloaded.filename.includes(title));
+  if (attachment) {
+    attachmentAcceptance.assertMarkdownAttachment(downloaded.markdown, attachment);
+    diagnostics.attachment = { id: attachment.id, filename: attachment.name, sha256: digest(attachment.bytes) };
+    savePass('从知识库选择受控附件，独立保存与下载原件，Markdown保留文件名、标题及版本说明');
+  }
   await screenshot(page, 'editor-and-export');
   diagnostics.fingerprint = await fingerprint(admin, note);
   diagnostics.export = { filename: downloaded.filename, sha256: downloaded.sha256, byteLength: downloaded.byteLength };
@@ -321,7 +338,9 @@ async function organize(admin, owner) {
   assert.equal(diagnostics.audit.classification.length, 1);
   assert.equal(diagnostics.audit.export.length, 1);
   savePass('员工端创建、重命名和归类，按标题／正文及文件夹标签组合检索，实际下载保存版 Markdown 与受控引用');
-  actual = 'Markdown下载含中文标题、表格、正文和真实问答来源记录（模拟生成），归类和正文版本独立。附件说明条件未执行。';
+  actual = attachment
+    ? '分类检索后下载实际Markdown。中文标题、表格、正文、受限问答引用和附件说明完整，附件原件与上传字节一致。'
+    : 'Markdown下载含中文标题、表格、正文和真实问答来源记录（模拟生成），归类和正文版本独立。附件说明条件未执行。';
 }
 
 async function ownerIsolation(admin, owner, outsider) {
@@ -363,8 +382,19 @@ async function specialCharacters(admin, owner) {
   page.on('request', request => {
     if (new URL(request.url()).pathname.startsWith('/api/documents/' + source.id)) references.push(request.method());
   });
+  if (attachmentAcceptance) {
+    diagnostics.attachments = await attachmentAcceptance.packageAndRevoke({
+      page, note, admin, owner, call, hit, account, audit, screenshot, responseFor, track,
+    });
+    savePass('手机宽度下导出实际ZIP，按原权限包含授权原件、排除不可下载原件并隐藏撤权标题');
+  }
   const downloaded = await downloadNote(page, note);
   const [heading, separator] = downloaded.markdown.split('\n', 2);
+  if (diagnostics.attachments) {
+    const text = attachmentAcceptance.readableText(downloaded.markdown);
+    assert(!text.includes(diagnostics.attachments.maskedTitle));
+    assert(!text.includes(diagnostics.attachments.maskedFilename));
+  }
   assert(heading.startsWith('# '));
   assert.equal(heading.slice(2).replace(/\\(.)/g, '$1'), rawTitle.replace(/\n/g, ' '));
   assert.equal(separator, '');
@@ -393,14 +423,16 @@ async function specialCharacters(admin, owner) {
   diagnostics.audit = await audit(admin, owner, 'NOTE_MARKDOWN_EXPORTED', 'NOTE', note.id);
   assert.equal(diagnostics.audit.length, 1, 'Only the currently authorized version is exported');
   savePass('中文、逗号、换行及文件名特殊字符实际下载可读，普通链接按原Markdown保留；过期版本和已撤权引用拒绝下载');
-  actual = '特殊字符文件名安全转换，中文标点、正文表格、换行和普通引用标记可读。动态权限变化后拒绝新导出，原笔记保持。受限笔记附件实物打包条件未执行。';
+  actual = attachmentAcceptance
+    ? '移动端实际Markdown与ZIP可读且文件名合法。受限附件按当前阅读与下载权限过滤，撤权后包内及说明不泄露原件或隐藏标题，原笔记保持。'
+    : '特殊字符文件名安全转换，中文标点、正文表格、换行和普通引用标记可读。动态权限变化后拒绝新导出，原笔记保持。受限笔记附件实物打包条件未执行。';
 }
 
 async function main() {
   const admin = await login('round139_admin', bootstrap);
   const baseline = await call(admin, 'get', '/admin/round139/baseline');
   schema = baseline.schema;
-  assert.equal(schema, 88);
+  assert.equal(schema, attachmentAcceptance ? 89 : 88);
   for (const key of ['libraries', 'documents', 'conversations', 'turns']) assert.equal(baseline[key], 0, key);
   assert.deepEqual(await call(admin, 'get', '/notes'), []);
   assert.deepEqual(await call(admin, 'get', '/note-groups'), []);
@@ -426,8 +458,10 @@ main().catch(async error => {
   fs.mkdirSync(path.join(root, 'docs/evidence'), { recursive: true });
   const status = failure ? 'failed' : 'passed';
   const formalStatus = failure ? 'failed' : unmet.length ? 'partial' : 'passed';
-  fs.writeFileSync(path.join(root, 'docs/evidence/note-export-acceptance-' + selected + '-summary.json'), JSON.stringify({
-    round: 143, status, case: { id: caseId, status: formalStatus, actual, unmet }, recordedAt: new Date().toISOString(),
+  const prefix = attachmentAcceptance ? 'note-attachment-acceptance-' : 'note-export-acceptance-';
+  fs.writeFileSync(path.join(root, 'docs/evidence', prefix + selected + '-summary.json'), JSON.stringify({
+    round: attachmentAcceptance ? 144 : 143, status,
+    case: { id: caseId, status: formalStatus, actual, unmet }, recordedAt: new Date().toISOString(),
     environment: { api, ui, database: 'isolated H2 MySQL mode', schema, browser: 'Microsoft Edge', browserVersion, initialEmptyBaseline },
     syntheticOnly: true, realLanguageModel: false, languageGenerations: 0, mockGenerations,
     checks, error: failure, browserErrors, requests, screenshots, diagnostics,

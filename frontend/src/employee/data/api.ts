@@ -2,7 +2,7 @@ import { previewPath } from '../../reading/OriginalPreview'
 import type { Preview } from '../../reading/OriginalPreview'
 import { ApiError, readGeneration, retrievalBody, scopeParams, searchParams } from './protocol'
 import type { GenerationEvent } from './protocol'
-import type { NoteGroup, NoteGroupKind, NoteOrganization, NoteSearch } from './types'
+import type { NoteAttachments, NoteExportFormat, NoteGroup, NoteGroupKind, NoteOrganization, NoteSearch } from './types'
 import type {
   AccessApplication, AccessTarget, Citation, Conversation, ConversationDetail, DocumentSummary, GenerationRecord, Library,
   CatalogFilter, CursorPage, Favorite, Folder, Note, NoteOrigin, NoteRevision, NoteSubmission, NoteSubmissionTarget, PersonalRequest, PersonalReview, SearchCapabilities,
@@ -142,6 +142,30 @@ async function searchRequest<T>(path: string, options: RequestInit, signal: Abor
   }
 }
 
+async function readNoteDownload(path: string, fallback: string, expectedType: RegExp, signal: AbortSignal,
+  expectedExtension?: string) {
+  const result = await request(session, path, { signal, referrerPolicy: 'origin' })
+  const disposition = result.response.headers.get('Content-Disposition') ?? ''
+  if (!/^attachment\b/i.test(disposition) || !expectedType.test(result.response.headers.get('Content-Type') ?? '')) {
+    await result.response.body?.cancel()
+    throw new Error('服务器未返回可下载文件，请重试。')
+  }
+  let filename = fallback
+  const encoded = /;\s*filename\*=UTF-8'[^']*'([^;]+)/i.exec(disposition)?.[1]
+  if (encoded) {
+    try {
+      const decoded = decodeURIComponent(encoded.trim())
+      if (decoded && decoded === decoded.trim() && !decoded.endsWith('.') &&
+          !/[\\/:*?"<>|\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(decoded) &&
+          (!expectedExtension || decoded.toLowerCase().endsWith(expectedExtension))) filename = decoded
+    } catch { /* Keep the safe filename if the header is malformed. */ }
+  }
+  const blob = await result.response.blob()
+  result.signal.throwIfAborted()
+  if (!blob.size) throw new Error('下载文件为空，请重试。')
+  return { blob, filename }
+}
+
 export const client = {
   me: (signal?: AbortSignal) => api<User>('/auth/me', { signal }),
   async login(username: string, password: string) {
@@ -198,6 +222,15 @@ export const client = {
   noteOrganization: (id: number, signal?: AbortSignal) => api<NoteOrganization>(`/notes/${id}/organization`, { signal }),
   organizeNote: (id: number, value: NoteOrganization, signal: AbortSignal) =>
     api<NoteOrganization>(`/notes/${id}/organization`, { ...json('PUT', value), signal }),
+  noteAttachments: (id: number, signal: AbortSignal) =>
+    api<NoteAttachments>(`/notes/${id}/attachments`, { signal }),
+  addNoteAttachment: (id: number, value: { version: number; documentId: number; revision: number }, signal: AbortSignal) =>
+    api<NoteAttachments>(`/notes/${id}/attachments`, { ...json('POST', value), signal }),
+  removeNoteAttachment: (id: number, attachmentId: number, version: number, signal: AbortSignal) =>
+    api<NoteAttachments>(`/notes/${id}/attachments/${attachmentId}?version=${version}`, { method: 'DELETE', signal }),
+  downloadNoteAttachment: (id: number, attachmentId: number, signal: AbortSignal) =>
+    readNoteDownload(`/notes/${id}/attachments/${attachmentId}/file`, `附件-${attachmentId}`,
+      /^application\/octet-stream\b/i, signal),
   getNote: (id: number, signal?: AbortSignal) => api<Note>(`/notes/${id}`, { signal }),
   noteOrigin: (id: number, signal?: AbortSignal) => api<NoteOrigin | null>(`/notes/${id}/origin`, { signal }),
   saveAnswerNote: (conversation: number, turn: number, version: number, signal: AbortSignal) =>
@@ -289,26 +322,13 @@ export const client = {
     if (!blob.size) throw new Error('导出文件为空，请核对会话后重试。')
     return blob
   },
-  async exportNote(id: number, version: number, signal: AbortSignal) {
-    const result = await request(session, `/notes/${id}/export?version=${version}`, { signal, referrerPolicy: 'origin' })
-    const disposition = result.response.headers.get('Content-Disposition') ?? ''
-    if (!/^attachment\b/i.test(disposition) ||
-        !/^(application\/octet-stream|text\/markdown)\b/i.test(result.response.headers.get('Content-Type') ?? '')) {
-      await result.response.body?.cancel()
-      throw new Error('服务器未返回 Markdown 附件，请重试。')
-    }
-    let filename = `笔记-${id}.md`
-    const encoded = /;\s*filename\*=UTF-8'[^']*'([^;]+)/i.exec(disposition)?.[1]
-    if (encoded) {
-      try {
-        const decoded = decodeURIComponent(encoded.trim())
-        if (/\.md$/i.test(decoded) && !/[\\/:*?"<>|\p{Cc}\p{Cf}]/u.test(decoded)) filename = decoded
-      } catch { /* Keep the safe filename if the header is malformed. */ }
-    }
-    const blob = await result.response.blob()
-    result.signal.throwIfAborted()
-    if (!blob.size) throw new Error('导出文件为空，请重试。')
-    return { blob, filename }
+  exportNote(id: number, version: number, signal: AbortSignal, format: NoteExportFormat = 'md', attachmentVersion?: number) {
+    const params = new URLSearchParams({ version: String(version) })
+    if (format === 'zip') params.set('format', format)
+    if (attachmentVersion !== undefined) params.set('attachmentVersion', String(attachmentVersion))
+    const expectedType = format === 'zip' ? /^(application\/zip|application\/octet-stream)\b/i
+      : /^(application\/octet-stream|text\/markdown)\b/i
+    return readNoteDownload(`/notes/${id}/export?${params}`, `笔记-${id}.${format}`, expectedType, signal, `.${format}`)
   },
   createConversation: (title: string, libraryIds: number[]) =>
     api<Conversation>('/conversations/scoped', json('POST', { title, libraryIds })),

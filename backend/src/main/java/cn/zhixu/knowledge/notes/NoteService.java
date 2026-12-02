@@ -4,6 +4,10 @@ import cn.zhixu.knowledge.audit.AuditService;
 import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.content.ContentRepository;
 import cn.zhixu.knowledge.identity.AccountService;
+import cn.zhixu.knowledge.storage.DownloadBudget;
+import cn.zhixu.knowledge.storage.DownloadTarget;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,6 +41,7 @@ public class NoteService {
   private final ContentRepository ids;
   private final NoteOriginService origins;
   private final NoteOrganizationService organization;
+  private final NoteAttachmentService attachments;
 
   public NoteService(
       JdbcTemplate jdbc,
@@ -44,13 +49,15 @@ public class NoteService {
       AuditService audit,
       ContentRepository ids,
       NoteOriginService origins,
-      NoteOrganizationService organization) {
+      NoteOrganizationService organization,
+      NoteAttachmentService attachments) {
     this.jdbc = jdbc;
     this.accounts = accounts;
     this.audit = audit;
     this.ids = ids;
     this.origins = origins;
     this.organization = organization;
+    this.attachments = attachments;
   }
 
   public List<Note> list(String actor) {
@@ -163,15 +170,24 @@ public class NoteService {
     return visible(rows.getFirst(), origin);
   }
 
-  @Transactional(
-      isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED,
-      rollbackFor = java.io.IOException.class)
-  public void exportMarkdown(
-      String actor, long id, long expectedVersion, cn.zhixu.knowledge.storage.DownloadTarget target)
-      throws java.io.IOException {
+  @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = IOException.class)
+  public void exportMarkdown(String actor, long id, long version, DownloadTarget target)
+      throws IOException {
+    export(actor, id, version, null, false, target);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = IOException.class)
+  public void export(
+      String actor,
+      long id,
+      long expectedVersion,
+      Long expectedAttachmentVersion,
+      boolean archive,
+      DownloadTarget target)
+      throws IOException {
     var account = accounts.require(actor);
     if (account.mustChangePassword()) throw ApiException.forbidden();
-    requireOwned(actor, id, true);
+    var snapshot = attachments.forExport(actor, id, expectedAttachmentVersion);
     var note =
         jdbc.queryForObject(
             "SELECT id,title,content,version,updated_at FROM personal_note WHERE id=? AND"
@@ -180,26 +196,98 @@ public class NoteService {
             id,
             account.id());
     if (note.version() != expectedVersion) throw ApiException.conflict();
-    String title = note.title().replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ");
-    String safe = title.replaceAll("[\\\\/:*?\"<>|]", "_").strip();
-    safe =
-        safe.codePoints()
-            // At most 220 UTF-8 bytes, leaving room for the prefix, ID and extension.
-            .limit(55)
-            .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-            .toString();
-    String appendix = originMarkdown(origins.detail(actor, id));
+    String title = oneLine(note.title());
+    String safe = safeFilenamePart(title, 55);
+    String baseName = "笔记-" + id + (safe.isBlank() ? "" : "-" + safe);
+    String origin = originMarkdown(origins.detail(actor, id));
     byte[] bytes =
-        ("# " + literal(title) + "\n\n" + note.content() + "\n" + appendix)
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        ("# "
+                + literal(title)
+                + "\n\n"
+                + note.content()
+                + "\n"
+                + origin
+                + attachmentMarkdown(snapshot.attachments(), archive))
+            .getBytes(StandardCharsets.UTF_8);
+    if (archive) {
+      var files =
+          snapshot.attachments().stream()
+              .filter(NoteAttachmentService.Attachment::canDownload)
+              .toList();
+      NoteExportArchive.requireCapacity(files.stream().mapToLong(item -> item.byteSize()).sum());
+      try (var bundle = new NoteExportArchive()) {
+        bundle.markdown(baseName + ".md", bytes);
+        for (var item : files) {
+          attachments.writeOriginal(actor, id, item, bundle.attachment(attachmentPath(item)));
+          bundle.finishAttachment();
+        }
+        if (!snapshot.equals(attachments.forExport(actor, id, snapshot.version())))
+          throw ApiException.conflict();
+        bundle.deliver(baseName + ".zip", target);
+      }
+    } else {
+      if (!snapshot.equals(attachments.forExport(actor, id, snapshot.version())))
+        throw ApiException.conflict();
+      DownloadBudget.beforeResponse();
+      var output = target.begin(baseName + ".md", bytes.length);
+      output.write(bytes);
+      output.flush();
+      DownloadBudget.duringTransfer();
+    }
+    audit.record(
+        actor,
+        archive ? "NOTE_ARCHIVE_EXPORTED" : "NOTE_MARKDOWN_EXPORTED",
+        "NOTE",
+        id + ":" + note.version());
     accounts.require(actor);
-    // Export literal Markdown only; never resolve or bundle links, attachments or documents.
-    var output =
-        target.begin("笔记-" + id + (safe.isBlank() ? "" : "-" + safe) + ".md", bytes.length);
-    output.write(bytes);
-    output.flush();
-    audit.record(actor, "NOTE_MARKDOWN_EXPORTED", "NOTE", id + ":" + note.version());
-    accounts.require(actor);
+  }
+
+  private static String oneLine(String text) {
+    return text.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ");
+  }
+
+  private static String safeFilenamePart(String text, int limit) {
+    return oneLine(text)
+        .replaceAll("[\\\\/:*?\"<>|]", "_")
+        .strip()
+        .codePoints()
+        .limit(limit)
+        .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+        .toString();
+  }
+
+  private static String attachmentPath(NoteAttachmentService.Attachment item) {
+    String filename = item.filename();
+    int dot = filename.lastIndexOf('.');
+    String suffix = dot > 0 ? filename.substring(dot) : "";
+    if (!suffix.matches("\\.[a-zA-Z0-9]{1,12}")) suffix = "";
+    String stem =
+        safeFilenamePart(filename.substring(0, filename.length() - suffix.length()), 48)
+            .replaceFirst("[. ]+$", "");
+    return "attachments/" + item.id() + "-" + stem + suffix;
+  }
+
+  private String attachmentMarkdown(List<NoteAttachmentService.Attachment> items, boolean archive) {
+    var text = new StringBuilder();
+    for (var item : items) {
+      if (!item.available()) continue;
+      if (text.isEmpty()) text.append("\n## 附件\n\n");
+      text.append("- ")
+          .append(literal(oneLine(item.title())))
+          .append("（")
+          .append(literal(oneLine(item.filename())))
+          .append("，版本 ")
+          .append(item.revision())
+          .append("）");
+      if (archive && item.canDownload()) {
+        String path =
+            org.springframework.web.util.UriUtils.encodePath(
+                attachmentPath(item), StandardCharsets.UTF_8);
+        text.append(" [打开包内文件](<").append(path).append(">)");
+      }
+      text.append('\n');
+    }
+    return text.toString();
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)

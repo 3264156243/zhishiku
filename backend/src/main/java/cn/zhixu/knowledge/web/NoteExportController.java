@@ -1,5 +1,6 @@
 package cn.zhixu.knowledge.web;
 
+import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.notes.NoteService;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -10,9 +11,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/notes")
 public class NoteExportController {
   private final NoteService notes;
+  private final DownloadAdmission downloads;
 
-  public NoteExportController(NoteService notes) {
+  public NoteExportController(NoteService notes, DownloadAdmission downloads) {
     this.notes = notes;
+    this.downloads = downloads;
   }
 
   @GetMapping("/search")
@@ -26,8 +29,25 @@ public class NoteExportController {
 
   @GetMapping("/{id}/export")
   public void export(
-      Principal p, @PathVariable long id, @RequestParam long version, HttpServletResponse response)
+      Principal p,
+      @PathVariable long id,
+      @RequestParam long version,
+      @RequestParam(required = false) Long attachmentVersion,
+      @RequestParam(defaultValue = "md") String format,
+      HttpServletResponse response)
       throws IOException {
-    notes.exportMarkdown(p.getName(), id, version, DownloadResponse.target(response));
+    if (!format.equals("md") && !format.equals("zip"))
+      throw new ApiException(400, "导出格式仅支持 md 或 zip");
+    downloads.download(
+        p.getName(),
+        response,
+        () ->
+            notes.export(
+                p.getName(),
+                id,
+                version,
+                attachmentVersion,
+                format.equals("zip"),
+                DownloadResponse.target(response)));
   }
 }

@@ -59,6 +59,24 @@ export type NoteGroup = { id: number; name: string; kind: NoteGroupKind; version
 export type NoteOrganization = { version: number; folderId: number | null; tagIds: number[] }
 export type NoteSearch = { q: string; folderId?: number; tagId?: number }
 
+export interface NoteAttachment {
+  id: number
+  documentId: number | null
+  revision: number | null
+  title: string | null
+  filename: string | null
+  byteSize: number | null
+  canDownload: boolean
+  available: boolean
+}
+
+export interface NoteAttachments {
+  version: number
+  attachments: NoteAttachment[]
+}
+
+export type NoteExportFormat = 'md' | 'zip'
+
 export interface NoteOrigin {
   noteId: number
   conversationId: number
