@@ -59,12 +59,17 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
   const cache = useQueryClient()
   useFavorites(true)
   const noteUnsaved = useRef(false)
+  const noteDraftRecoverable = useRef(false)
   const managementUnsaved = useRef(false)
   const managementBusy = useRef(false)
-  function allowLeave() {
+  function allowLeave(signingOut = false) {
     if (managementBusy.current) return false
     if (managementUnsaved.current && !window.confirm('会话名称尚未保存，确定放弃修改并离开？')) return false
-    return !noteUnsaved.current || window.confirm('笔记有未保存或尚未确认的变更。确定离开？')
+    return !noteUnsaved.current || window.confirm(signingOut
+      ? '笔记有尚未同步的变更，退出会清除草稿。确定退出？'
+      : noteDraftRecoverable.current
+        ? '笔记有未同步的草稿，可在同一标签页返回后恢复。确定离开？'
+        : '笔记有未保存或尚未确认的变更。确定离开？')
   }
   const nav = useWorkspaceNavigation(user.id, allowLeave)
   const { view, reader } = nav
@@ -448,7 +453,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
             {accountOpen && <div className="account-popover">
               <p>{user.displayName || user.username} · {user.systemRole === 'ADMIN' ? '系统管理员' : '员工'}</p>
               {authenticatedAdminUrl && <a className="account-link menu-divider" href={authenticatedAdminUrl}>进入管理后台<ArrowUpRight size={17} /></a>}
-              <button type="button" className="menu-divider" disabled={logoutBusy} onClick={() => { if (allowLeave()) void logout() }}>
+              <button type="button" className="menu-divider" disabled={logoutBusy} onClick={() => { if (allowLeave(true)) void logout() }}>
                 {logoutBusy ? '正在退出…' : '退出登录'}<LogOut size={16} />
               </button>
               {logoutError && <Feedback error={logoutError} />}
@@ -507,8 +512,8 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
               onSelect={id => navigate({ page: 'libraries', id })} onRead={id => openReader({ kind: 'document', id })} /></div>
           </RoutePage>}
           {view.page === 'notes' && <RoutePage title="我的笔记">
-            <div className="page-sheet"><NotesPanel notes={notes} status={notesStatus} noteId={view.id}
-              unsaved={noteUnsaved}
+            <div className="page-sheet"><NotesPanel notes={notes} status={notesStatus} noteId={view.id} accountId={user.id}
+              unsaved={noteUnsaved} recoverable={noteDraftRecoverable}
               citation={(conversationId, turnId, index, id) => openReader({ kind: 'citation', id, conversationId, turnId, index })}
               read={id => openReader({ kind: 'document', id })} onSelect={id => navigate({ page: 'notes', id })} /></div>
           </RoutePage>}

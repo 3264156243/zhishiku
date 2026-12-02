@@ -7,6 +7,7 @@ import type { User } from './data/types'
 import { Workspace } from './Workspace'
 import { Brand, Feedback } from './WorkspaceParts'
 import { clearWorkspaceNavigation } from './navigation'
+import { clearNoteDrafts, retainNoteDraftsForAccount } from './noteDrafts'
 
 type Screen =
   | { name: 'checking' }
@@ -31,6 +32,10 @@ export function App({ adminUrl }: { adminUrl?: string } = {}) {
   const busyRef = useRef(false)
 
   function show(next: Screen) {
+    if (next.name === 'user') {
+      if (next.user.mustChangePassword) clearNoteDrafts()
+      else retainNoteDraftsForAccount(next.user.id)
+    }
     current.current = next
     setScreen(next)
     setError('')
@@ -38,6 +43,7 @@ export function App({ adminUrl }: { adminUrl?: string } = {}) {
 
   function clear(message?: string) {
     resetApiSession()
+    clearNoteDrafts()
     cache.current.clear()
     cache.current = accountCache()
     if (current.current.name === 'user') clearWorkspaceNavigation()
@@ -48,7 +54,7 @@ export function App({ adminUrl }: { adminUrl?: string } = {}) {
     show({ name: 'checking' })
     try {
       const user = await client.me(signal)
-      if (!user?.enabled) show({ name: 'login', message: '账号当前不可用。' })
+      if (!user?.enabled) clear('账号当前不可用。')
       else show({ name: 'user', user })
     } catch (failure) {
       if (aborted(failure)) return

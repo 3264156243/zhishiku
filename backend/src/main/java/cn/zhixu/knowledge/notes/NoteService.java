@@ -15,13 +15,21 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class NoteService {
   public record Note(
-      long id, String title, String content, long version, boolean restricted, String origin) {
-    public Note(long id, String title, String content, long version) {
-      this(id, title, content, version, false, "MANUAL");
+      long id,
+      String title,
+      String content,
+      long version,
+      boolean restricted,
+      String origin,
+      Instant updatedAt) {
+    public Note(long id, String title, String content, long version, Instant updatedAt) {
+      this(id, title, content, version, false, "MANUAL", updatedAt);
     }
   }
 
   public record Revision(long version, String title, Instant createdAt) {}
+
+  private record RestoreRequest(long currentVersion, long targetVersion, long resultVersion) {}
 
   private final JdbcTemplate jdbc;
   private final AccountService accounts;
@@ -66,7 +74,9 @@ public class NoteService {
             .toList();
     List<Object> args = new ArrayList<>();
     args.add(uid);
-    String sql = "SELECT n.id,n.title,n.content,n.version FROM personal_note n WHERE n.owner_id=?";
+    String sql =
+        "SELECT n.id,n.title,n.content,n.version,n.updated_at FROM personal_note n WHERE"
+            + " n.owner_id=?";
     sql += " AND (NOT EXISTS(SELECT 1 FROM personal_note_origin o WHERE o.note_id=n.id)";
     if (!provenance.isEmpty()) {
       sql += " OR n.id IN (" + String.join(",", Collections.nCopies(provenance.size(), "?")) + ")";
@@ -100,12 +110,7 @@ public class NoteService {
     sql += " ORDER BY n.updated_at DESC,n.id DESC LIMIT 100";
     var result =
         jdbc.query(
-            sql,
-            (r, n) ->
-                visible(
-                    new Note(r.getLong(1), r.getString(2), r.getString(3), r.getLong(4)),
-                    provenance.get(r.getLong(1))),
-            args.toArray());
+            sql, (r, n) -> visible(readNote(r, n), provenance.get(r.getLong(1))), args.toArray());
     origins.user(actor);
     return result;
   }
@@ -113,8 +118,30 @@ public class NoteService {
   private Note visible(Note n, NoteOriginService.Origin o) {
     if (o == null) return n;
     return o.restricted()
-        ? new Note(n.id(), "来源受限笔记", "", n.version(), true, "CONVERSATION")
-        : new Note(n.id(), n.title(), n.content(), n.version(), false, "CONVERSATION");
+        ? new Note(n.id(), "来源受限笔记", "", n.version(), true, "CONVERSATION", null)
+        : withOrigin(n, true);
+  }
+
+  private static Note withOrigin(Note note, boolean derived) {
+    return derived
+        ? new Note(
+            note.id(),
+            note.title(),
+            note.content(),
+            note.version(),
+            false,
+            "CONVERSATION",
+            note.updatedAt())
+        : note;
+  }
+
+  private static Note readNote(java.sql.ResultSet row, int index) throws java.sql.SQLException {
+    return new Note(
+        row.getLong(1),
+        row.getString(2),
+        row.getString(3),
+        row.getLong(4),
+        row.getTimestamp(5).toInstant());
   }
 
   public Note get(String actor, long id) {
@@ -122,12 +149,13 @@ public class NoteService {
     var origin = origins.access(actor, id).get(id);
     var rows =
         jdbc.query(
-            "SELECT id,title,content,version FROM personal_note WHERE id=? AND owner_id=?"
+            "SELECT id,title,content,version,updated_at FROM personal_note WHERE id=? AND"
+                + " owner_id=?"
                 + (origin == null
                     ? " AND NOT EXISTS(SELECT 1 FROM personal_note_origin o WHERE"
                         + " o.note_id=personal_note.id)"
                     : ""),
-            (r, n) -> new Note(r.getLong(1), r.getString(2), r.getString(3), r.getLong(4)),
+            NoteService::readNote,
             id,
             uid);
     if (rows.isEmpty()) throw ApiException.hidden();
@@ -146,8 +174,9 @@ public class NoteService {
     requireOwned(actor, id, true);
     var note =
         jdbc.queryForObject(
-            "SELECT id,title,content,version FROM personal_note WHERE id=? AND owner_id=?",
-            (r, n) -> new Note(r.getLong(1), r.getString(2), r.getString(3), r.getLong(4)),
+            "SELECT id,title,content,version,updated_at FROM personal_note WHERE id=? AND"
+                + " owner_id=?",
+            NoteService::readNote,
             id,
             account.id());
     if (note.version() != expectedVersion) throw ApiException.conflict();
@@ -214,11 +243,16 @@ public class NoteService {
   }
 
   public Note revision(String actor, long id, long version) {
-    requireOwned(actor, id, false);
+    boolean derived = requireOwned(actor, id, false);
+    return withOrigin(revisionSnapshot(id, version), derived);
+  }
+
+  private Note revisionSnapshot(long id, long version) {
     var versions =
         jdbc.query(
-            "SELECT title,content FROM note_revision WHERE note_id=? AND version=?",
-            (row, index) -> new Note(id, row.getString(1), row.getString(2), version),
+            "SELECT note_id,title,content,version,created_at FROM note_revision WHERE note_id=?"
+                + " AND version=?",
+            NoteService::readNote,
             id,
             version);
     if (versions.isEmpty()) throw ApiException.hidden();
@@ -227,14 +261,48 @@ public class NoteService {
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Note restore(String actor, long id, long currentVersion, long targetVersion) {
+    return restore(actor, id, currentVersion, targetVersion, null);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public Note restore(String actor, long id, long currentVersion, long targetVersion, UUID key) {
+    // The note lock serializes restoration, update and deletion. Read the receipt only once the
+    // current actor's ownership and live source access have passed.
     requireOwned(actor, id, true);
-    var previous = revision(actor, id, targetVersion);
+    if (key != null) {
+      boolean derived = origins.requireReadable(actor, id);
+      var matches =
+          jdbc.query(
+              "SELECT current_version,target_version,result_version FROM note_restore_request"
+                  + " WHERE note_id=? AND request_key=?",
+              (row, index) -> new RestoreRequest(row.getLong(1), row.getLong(2), row.getLong(3)),
+              id,
+              key.toString());
+      if (!matches.isEmpty()) {
+        var receipt = matches.getFirst();
+        if (receipt.currentVersion() != currentVersion || receipt.targetVersion() != targetVersion)
+          throw new ApiException(409, "恢复请求标识已用于不同版本");
+        return withOrigin(revisionSnapshot(id, receipt.resultVersion()), derived);
+      }
+    }
+    var previous = revisionSnapshot(id, targetVersion);
     Note restored = update(actor, id, previous.title(), previous.content(), currentVersion);
+    if (restored.restricted()) throw ApiException.hidden();
     audit.record(actor, "NOTE_VERSION_RESTORED", "NOTE", id + ":" + targetVersion);
+    if (key != null)
+      jdbc.update(
+          "INSERT INTO note_restore_request(note_id,request_key,current_version,target_version,"
+              + "result_version) VALUES (?,?,?,?,?)",
+          id,
+          key.toString(),
+          currentVersion,
+          targetVersion,
+          restored.version());
+    origins.user(actor);
     return restored;
   }
 
-  private void requireOwned(String actor, long id, boolean lock) {
+  private boolean requireOwned(String actor, long id, boolean lock) {
     boolean derived = origins.requireReadable(actor, id);
     String sql = "SELECT id FROM personal_note WHERE id=? AND owner_id=?";
     if (!derived)
@@ -244,6 +312,7 @@ public class NoteService {
     if (jdbc.query(sql, (row, index) -> row.getLong(1), id, origins.user(actor)).isEmpty()) {
       throw ApiException.hidden();
     }
+    return derived;
   }
 
   private String literal(String text) {
@@ -277,8 +346,8 @@ public class NoteService {
 
   private void snapshot(long id) {
     jdbc.update(
-        "INSERT INTO note_revision(note_id,version,title,content) SELECT id,version,title,content"
-            + " FROM personal_note WHERE id=?",
+        "INSERT INTO note_revision(note_id,version,title,content,created_at)"
+            + " SELECT id,version,title,content,updated_at FROM personal_note WHERE id=?",
         id);
   }
 }

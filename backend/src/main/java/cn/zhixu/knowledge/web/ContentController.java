@@ -1,12 +1,18 @@
 package cn.zhixu.knowledge.web;
 
+import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.content.ContentService;
 import cn.zhixu.knowledge.notes.NoteService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.io.IOException;
 import java.security.Principal;
+import java.util.Collections;
 import java.util.Map;
+import java.util.UUID;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -155,7 +161,22 @@ public class ContentController {
   }
 
   @PostMapping("/notes/{id}/restore")
-  public Object restoreNote(Principal p, @PathVariable long id, @Valid @RequestBody NoteRestore r) {
-    return notes.restore(p.getName(), id, r.currentVersion(), r.targetVersion());
+  public Object restoreNote(
+      Principal p,
+      @PathVariable long id,
+      @Valid @RequestBody NoteRestore r,
+      HttpServletRequest request) {
+    var keys = Collections.list(request.getHeaders("Idempotency-Key"));
+    UUID key = null;
+    if (!keys.isEmpty()) {
+      if (keys.size() != 1
+          || !keys.getFirst()
+              .matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+        throw new ApiException(400, "请提供唯一且格式正确的恢复请求标识");
+      key = UUID.fromString(keys.getFirst());
+    }
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(notes.restore(p.getName(), id, r.currentVersion(), r.targetVersion(), key));
   }
 }

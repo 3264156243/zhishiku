@@ -491,6 +491,148 @@ class NoteOrganizationTest {
   }
 
   @Test
+  void simultaneousRestoreRetriesReturnOneStableSnapshotAndCreateOneHistoryEntry()
+      throws Exception {
+    notes.update(owner, note, "较新标题", "较新正文", 0);
+    var key = UUID.randomUUID();
+    var gate = new CountDownLatch(1);
+    NoteService.Note restored;
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      Callable<NoteService.Note> restore =
+          () -> {
+            gate.await();
+            return notes.restore(owner, note, 1, 0, key);
+          };
+      var first = executor.submit(restore);
+      var second = executor.submit(restore);
+      gate.countDown();
+      restored = first.get(15, TimeUnit.SECONDS);
+      assertEquals(restored, second.get(15, TimeUnit.SECONDS));
+    }
+    assertEquals(2, restored.version());
+    assertEquals("正文稀有词", restored.content());
+    assertNotNull(restored.updatedAt());
+    assertEquals(
+        List.of(2L, 1L, 0L),
+        notes.history(owner, note).stream().map(NoteService.Revision::version).toList());
+    assertEquals(restored.updatedAt(), notes.history(owner, note).getFirst().createdAt());
+
+    var current = notes.update(owner, note, "又一次编辑", "保留其他终端的新正文", 2);
+    assertEquals(restored, notes.restore(owner, note, 1, 0, key));
+    assertEquals(current, notes.get(owner, note));
+    assertEquals(409, failure(() -> notes.restore(owner, note, 3, 0, key)));
+    assertEquals(409, failure(() -> notes.restore(owner, note, 1, 1, key)));
+    assertEquals(409, failure(() -> notes.restore(owner, note, 1, 0, UUID.randomUUID())));
+    assertEquals(
+        List.of(3L, 2L, 1L, 0L),
+        notes.history(owner, note).stream().map(NoteService.Revision::version).toList());
+    assertEquals(
+        1,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM audit_event WHERE actor=? AND action='NOTE_VERSION_RESTORED'"
+                + " AND resource_id=?",
+            Long.class,
+            owner,
+            note + ":0"));
+  }
+
+  @Test
+  void restoreReceiptStillRequiresOwnershipAndLiveSourcesAndIsRemovedWithNote() {
+    var derived = saved(owner);
+    notes.update(owner, derived.id(), "整理", "派生笔记整理正文", 0);
+    var key = UUID.randomUUID();
+    var restored = notes.restore(owner, derived.id(), 1, 0, key);
+    assertEquals("CONVERSATION", restored.origin());
+    assertEquals(restored, notes.restore(owner, derived.id(), 1, 0, key));
+    assertEquals(404, failure(() -> notes.restore(reader, derived.id(), 1, 0, key)));
+    assertEquals(404, failure(() -> notes.restore(admin, derived.id(), 2, 0, key)));
+    jdbc.update("UPDATE knowledge_document SET restricted=TRUE WHERE id=?", document);
+    assertEquals(404, failure(() -> notes.restore(owner, derived.id(), 1, 0, key)));
+    var hidden = notes.get(owner, derived.id());
+    assertTrue(hidden.restricted());
+    assertNull(hidden.updatedAt());
+    assertEquals(2, hidden.version());
+    groups.deleteNote(owner, derived.id(), 2);
+    assertEquals(
+        0,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM note_restore_request WHERE note_id=?", Long.class, derived.id()));
+  }
+
+  @Test
+  void failedRestoreAuditRollsBackTheSnapshotAndCanRetryWithItsOriginalKey() {
+    notes.update(owner, note, "当前标题", "当前正文", 0);
+    var key = UUID.randomUUID();
+    doThrow(new IllegalStateException("audit failed"))
+        .doCallRealMethod()
+        .when(audit)
+        .record(owner, "NOTE_VERSION_RESTORED", "NOTE", note + ":0");
+    assertThrows(IllegalStateException.class, () -> notes.restore(owner, note, 1, 0, key));
+    assertEquals(1, notes.get(owner, note).version());
+    assertEquals(2, notes.history(owner, note).size());
+    assertEquals(
+        0,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM note_restore_request WHERE note_id=?", Long.class, note));
+    assertEquals(2, notes.restore(owner, note, 1, 0, key).version());
+    assertEquals(
+        1,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM note_restore_request WHERE note_id=?", Long.class, note));
+  }
+
+  @Test
+  void restoreHttpKeepsLegacyVersionFenceAndValidatesOptionalUniqueHeader() throws Exception {
+    notes.update(owner, note, "当前标题", "当前正文", 0);
+    var session = new org.springframework.mock.web.MockHttpSession();
+    session.setAttribute(
+        "accountVersion",
+        jdbc.queryForObject(
+            "SELECT auth_version FROM app_user WHERE username=?", Long.class, owner));
+    String route = "/api/notes/" + note + "/restore";
+    String body = "{\"currentVersion\":1,\"targetVersion\":0}";
+    String key = UUID.randomUUID().toString();
+    mvc.perform(
+            post(route)
+                .with(user(owner))
+                .session(session)
+                .with(csrf())
+                .header("Idempotency-Key", "malformed")
+                .contentType("application/json")
+                .content(body))
+        .andExpect(status().isBadRequest());
+    mvc.perform(
+            post(route)
+                .with(user(owner))
+                .session(session)
+                .with(csrf())
+                .header("Idempotency-Key", key, key)
+                .contentType("application/json")
+                .content(body))
+        .andExpect(status().isBadRequest());
+    mvc.perform(
+            post(route)
+                .with(user(owner))
+                .session(session)
+                .with(csrf())
+                .contentType("application/json")
+                .content(body))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.updatedAt").isString())
+        .andExpect(jsonPath("$.version").value(2));
+    mvc.perform(
+            post(route)
+                .with(user(owner))
+                .session(session)
+                .with(csrf())
+                .contentType("application/json")
+                .content(body))
+        .andExpect(status().isConflict());
+    assertEquals(3, notes.history(owner, note).size());
+  }
+
+  @Test
   void deleteNoteRejectsWrongOwnerAndStaleVersionAndRollsBackAuditFailure() {
     assertEquals(404, failure(() -> groups.deleteNote(admin, note, 0)));
     assertEquals(409, failure(() -> groups.deleteNote(owner, note, 1)));

@@ -1,6 +1,6 @@
 import { NoteFiling, NoteGroupManager, NoteSources, type NoteGroup } from "../components/NoteOrganization";
 import { NoteSubmission } from "../components/NoteSubmission";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   App,
@@ -20,7 +20,7 @@ import {
   HistoryOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
-import { api, json } from "../api";
+import { ApiError, api, json } from "../api";
 import type { Note, NoteRevision } from "../api";
 import { useNoteEditor } from "./useNoteEditor";
 import { NoteMarkdownEditor } from "../components/NoteMarkdownEditor";
@@ -73,6 +73,8 @@ export default function Notes({
   }
   const [historyOpen, setHistoryOpen] = useState(false);
   const [preview, setPreview] = useState<Note>();
+  const restoring = useRef(false);
+  const restoreAttempt = useRef<{ id: number; targetVersion: number; currentVersion: number; key: string }>(undefined);
   const history = useQuery({
     queryKey: ["note-history", editor.draft?.id],
     queryFn: () => api<NoteRevision[]>(`/notes/${editor.draft!.id}/history`),
@@ -148,6 +150,40 @@ export default function Notes({
     }
   }
 
+  async function restoreHistory(targetVersion: number) {
+    if (!editor.draft || !selectedSafe || restoring.current || editor.composing) return;
+    const id = editor.draft.id;
+    restoring.current = true;
+    setTransitioning(true);
+    try {
+      let attempt = restoreAttempt.current;
+      if (attempt?.id !== id || attempt.targetVersion !== targetVersion) {
+        const base = await editor.flush();
+        if (!base || base.id !== id) return;
+        attempt = { id, targetVersion, currentVersion: base.version, key: crypto.randomUUID() };
+        restoreAttempt.current = attempt;
+      }
+      const receipt = await api<Note>(`/notes/${id}/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.key },
+        body: JSON.stringify({ currentVersion: attempt.currentVersion, targetVersion }),
+      });
+      const latest = await api<Note>(`/notes/${id}`);
+      editor.load(latest);
+      setPreview(undefined);
+      restoreAttempt.current = undefined;
+      await cache.invalidateQueries();
+      message.success(latest.version > receipt.version ? "恢复已完成，已显示当前最新版本" : "历史内容已恢复为新版本");
+    } catch (error) {
+      if (error instanceof ApiError && [400, 401, 403, 404, 409].includes(error.status))
+        restoreAttempt.current = undefined;
+      message.error((error as Error).message);
+    } finally {
+      restoring.current = false;
+      setTransitioning(false);
+    }
+  }
+
   function exportDraft() {
     if (!editor.draft) return;
     const url = URL.createObjectURL(
@@ -202,6 +238,7 @@ export default function Notes({
           {visibleNotes.map((note) => (
             <button
               key={note.id}
+              disabled={transitioning}
               onClick={() => select(note)}
               className={
                 editor.draft?.id === note.id ? "note-item active" : "note-item"
@@ -223,7 +260,9 @@ export default function Notes({
                     ? "正在保存…"
                     : editor.dirty
                       ? "尚未保存"
-                      : "修改已保存"}
+                      : `已保存 · V${editor.draft.version}${selected.data?.updatedAt
+                          ? ` · ${new Date(selected.data.updatedAt).toLocaleString("zh-CN")}` : ""}`}
+                  {" · 私人笔记"}
                 </span>
                 <Space wrap>
                   <NoteSubmission key={`submission-${editor.draft.id}`} note={editor.draft} save={editor.flush} read={read} disabled={transitioning || editor.saving || editor.conflict || editor.composing} />
@@ -341,27 +380,9 @@ export default function Notes({
                 <Popconfirm
                   key="restore"
                   title={`将版本 ${revision.version} 恢复为一个新版本？`}
-                  onConfirm={async () => {
-                    try {
-                      const latest = await editor.flush();
-                      const restored = await api<Note>(
-                        `/notes/${editor.draft!.id}/restore`,
-                        json("POST", {
-                          currentVersion:
-                            latest?.version ?? editor.draft!.version,
-                          targetVersion: revision.version,
-                        }),
-                      );
-                      editor.load(restored);
-                      await cache.invalidateQueries();
-                      setPreview(undefined);
-                      message.success("历史内容已恢复为新版本");
-                    } catch (error) {
-                      message.error((error as Error).message);
-                    }
-                  }}
+                  onConfirm={() => restoreHistory(revision.version)}
                 >
-                  <Button type="link">恢复此版本</Button>
+                  <Button type="link" disabled={transitioning}>恢复此版本</Button>
                 </Popconfirm>,
               ]}
             >

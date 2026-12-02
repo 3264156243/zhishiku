@@ -1,3 +1,5 @@
+import { clearNoteDrafts } from "./employee/noteDrafts";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -10,7 +12,7 @@ export class ApiError extends Error {
 let csrf: { token: string; headerName: string } | undefined;
 let sessionEpoch = 0;
 const generationConnections = new Set<AbortController>();
-export function resetApiSession() { sessionEpoch += 1; csrf = undefined; for (const connection of generationConnections) connection.abort(); }
+export function resetApiSession() { sessionEpoch += 1; csrf = undefined; clearNoteDrafts(); for (const connection of generationConnections) connection.abort(); }
 export function isSessionChanged(error: unknown) { return error instanceof DOMException && error.name === "AbortError"; }
 function requireSessionEpoch(expected: number) {
   if (expected !== sessionEpoch) throw new DOMException("身份已变化，旧操作已取消", "AbortError");
@@ -210,6 +212,7 @@ export interface Note {
   title: string;
   content: string;
   version: number;
+  updatedAt?: string;
 }
 export interface Member {
   userId: number;

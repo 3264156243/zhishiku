@@ -186,11 +186,14 @@ export const client = {
   saveAnswerNote: (conversation: number, turn: number, version: number, signal: AbortSignal) =>
     api<Note>(`/conversations/${conversation}/turns/${turn}/note`, { ...json('POST', { version }), signal }),
   createNote: () => api<{ id: number }>('/notes', json('POST', { title: '未命名笔记', content: '', version: 0 })),
-  saveNote: (id: number, note: Pick<Note, 'title' | 'content' | 'version'>) => api<Note>(`/notes/${id}`, json('PUT', note)),
+  saveNote: (id: number, note: Pick<Note, 'title' | 'content' | 'version'>, signal?: AbortSignal) =>
+    api<Note>(`/notes/${id}`, { ...json('PUT', note), signal }),
   noteHistory: (id: number, signal?: AbortSignal) => api<NoteRevision[]>(`/notes/${id}/history`, { signal }),
   noteRevision: (id: number, version: number, signal?: AbortSignal) => api<Note>(`/notes/${id}/history/${version}`, { signal }),
-  restoreNote: (id: number, currentVersion: number, targetVersion: number) =>
-    api<Note>(`/notes/${id}/restore`, json('POST', { currentVersion, targetVersion })),
+  restoreNote: (id: number, currentVersion: number, targetVersion: number, key: string, signal?: AbortSignal) =>
+    api<Note>(`/notes/${id}/restore`, { method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+      body: JSON.stringify({ currentVersion, targetVersion }) }),
   noteSubmissions: (id: number, signal?: AbortSignal) => api<NoteSubmission[]>(`/notes/${id}/submissions`, { signal }),
   noteSubmissionTargets: (id: number, version: number, signal: AbortSignal) =>
     api<NoteSubmissionTarget[]>(`/notes/${id}/submission-targets?version=${version}`, { signal }),

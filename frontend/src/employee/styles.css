@@ -627,6 +627,8 @@
   .reader-copy-status { margin-bottom: 8px; }
   .note-new { margin: 4px 0 12px; }
   .note-editor { display: grid; gap: 12px; padding: 8px 0; }
+  .note-save-summary { min-width: 0; overflow-wrap: anywhere; }
+  .note-saved-metadata { display: flex; gap: 3px 12px; flex-wrap: wrap; margin-top: 4px; color: var(--muted); font-size: 13px; }
   .note-editor textarea { resize: vertical; font-family: inherit; }
   .note-conflict, .note-revision { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); }
   .note-conflict p, .note-conflict pre { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
