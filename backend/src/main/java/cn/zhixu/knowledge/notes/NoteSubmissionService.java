@@ -22,7 +22,10 @@ public class NoteSubmissionService {
       String libraryName,
       long noteVersion,
       String status,
-      Instant submittedAt) {}
+      Instant submittedAt,
+      String reviewReason) {}
+
+  public record Target(long id, String name, boolean canSubmit, boolean canRequestEdit) {}
 
   public record Origin(
       long noteVersion,
@@ -32,6 +35,13 @@ public class NoteSubmissionService {
       List<cn.zhixu.knowledge.conversation.ConversationService.Evidence> evidence) {}
 
   private record Dependency(long documentId, long libraryId, long version, String kind) {}
+
+  private static final String SUBMISSION_SELECT =
+      """
+      SELECT s.document_id,s.library_id,l.name,s.note_version,d.status,s.submitted_at,d.review_reason
+      FROM note_library_submission s JOIN knowledge_document d ON d.id=s.document_id
+      JOIN knowledge_library l ON l.id=s.library_id
+      """;
 
   private final JdbcTemplate jdbc;
   private final NoteService notes;
@@ -100,9 +110,9 @@ public class NoteSubmissionService {
     dependencies.forEach(d -> sourceLibraries.add(d.libraryId()));
     libraries.addAll(sourceLibraries);
     for (long library : libraries) content.lock(library);
-    String role = content.role(libraryId, uid);
     if (!content.has(libraryId, uid, "EDIT")) throw ApiException.forbidden();
     content.requireWritable(libraryId);
+    content.requireReviewableLibrary(libraryId);
     jdbc.queryForObject("SELECT id FROM app_user WHERE id=? FOR UPDATE", Long.class, uid);
     var versions =
         jdbc.query(
@@ -200,41 +210,81 @@ public class NoteSubmissionService {
   }
 
   private Submission submission(long id) {
-    return jdbc.query(
-            "SELECT s.document_id,s.library_id,l.name,s.note_version,d.status,s.submitted_at FROM"
-                + " note_library_submission s JOIN knowledge_document d ON d.id=s.document_id JOIN"
-                + " knowledge_library l ON l.id=s.library_id WHERE s.document_id=?",
-            (r, n) ->
-                new Submission(
-                    r.getLong(1),
-                    r.getLong(2),
-                    r.getString(3),
-                    r.getLong(4),
-                    r.getString(5),
-                    r.getTimestamp(6).toInstant()),
-            id)
-        .getFirst();
+    return jdbc.queryForObject(
+        SUBMISSION_SELECT + " WHERE s.document_id=?", NoteSubmissionService::receipt, id);
+  }
+
+  private static Submission receipt(java.sql.ResultSet row, int index)
+      throws java.sql.SQLException {
+    return new Submission(
+        row.getLong(1),
+        row.getLong(2),
+        row.getString(3),
+        row.getLong(4),
+        row.getString(5),
+        row.getTimestamp(6).toInstant(),
+        row.getString(7));
+  }
+
+  public List<Target> targets(String actor, long note, long version) {
+    long uid = origins.user(actor);
+    var current = notes.get(actor, note);
+    if (current.restricted()) throw ApiException.hidden();
+    if (current.version() != version) throw ApiException.conflict();
+    var libraries =
+        content.libraries(uid).stream()
+            .filter(
+                library ->
+                    "ACTIVE".equals(library.state()) && !"PERSONAL".equals(library.libraryType()))
+            .toList();
+    var withoutEdit =
+        libraries.stream()
+            .filter(library -> !library.permissions().contains("EDIT"))
+            .map(ContentRepository.Library::id)
+            .toList();
+    Set<Long> requestable =
+        withoutEdit.isEmpty()
+            ? Set.of()
+            : new HashSet<>(
+                jdbc.queryForList(
+                    "SELECT library_id FROM library_access_entry WHERE enabled=TRUE AND"
+                        + " expires_at>CURRENT_TIMESTAMP(6) AND library_id IN ("
+                        + String.join(",", Collections.nCopies(withoutEdit.size(), "?"))
+                        + ")",
+                    Long.class,
+                    withoutEdit.toArray()));
+    origins.user(actor);
+    return libraries.stream()
+        .map(
+            library ->
+                new Target(
+                    library.id(),
+                    library.name(),
+                    library.permissions().contains("EDIT"),
+                    requestable.contains(library.id())))
+        .toList();
   }
 
   public List<Submission> list(String actor, long note) {
     long uid = origins.user(actor);
     origins.requireReadable(actor, note);
     notes.get(actor, note);
-    var ids =
+    var receipts =
         jdbc.query(
-            "SELECT s.document_id FROM note_library_submission s JOIN knowledge_document d ON"
-                + " d.id=s.document_id JOIN knowledge_library l ON l.id=d.library_id JOIN"
+            SUBMISSION_SELECT
+                + " JOIN "
                 + LibraryMembershipSql.FOR_USER
                 + " m ON m.library_id=l.id WHERE s.owner_id=? AND"
                 + " s.note_id=? AND l.state<>'DELETED' AND d.deleted_at IS NULL AND "
                 + DocumentAccessSql.allowed("d", "m.user_id")
                 + " ORDER BY s.submitted_at DESC,s.document_id DESC LIMIT 100",
-            (r, n) -> r.getLong(1),
+            NoteSubmissionService::receipt,
             uid,
             uid,
             uid,
             note);
-    return ids.stream().map(this::submission).toList();
+    origins.user(actor);
+    return receipts;
   }
 
   public Origin origin(String actor, long document) {

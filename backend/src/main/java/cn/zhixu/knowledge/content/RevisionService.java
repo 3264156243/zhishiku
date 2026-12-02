@@ -224,7 +224,8 @@ public class RevisionService {
               payloads.read(document, number, "LOCATIONS", row.getString("locations_json")),
               row.getString("warnings_json"),
               null,
-              number);
+              number,
+              current.noteSubmission());
         },
         document,
         number);
@@ -523,7 +524,7 @@ public class RevisionService {
         after = "PENDING";
       }
       case "publish" -> {
-        if (creator != user || !content.directPublish(current.libraryId(), user))
+        if (creator != user || !content.directPublish(current, user))
           throw ApiException.forbidden();
         before = "DRAFT";
         after = "PUBLISHED";

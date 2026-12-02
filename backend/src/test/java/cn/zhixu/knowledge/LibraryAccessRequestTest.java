@@ -86,12 +86,14 @@ class LibraryAccessRequestTest {
               "document_provenance_source",
               "document_provenance_library",
               "document_metadata_history",
+              "governance_todo_acknowledgement",
               "document_metadata",
               "document_search_chunk",
               "document_text_chunk",
               "revision_text_chunk",
               "document_revision",
-              "document_acl"))
+              "document_acl",
+              "document_task"))
         jdbc.update(
             "DELETE FROM "
                 + table

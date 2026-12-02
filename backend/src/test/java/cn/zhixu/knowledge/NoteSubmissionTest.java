@@ -13,6 +13,7 @@ import cn.zhixu.knowledge.content.*;
 import cn.zhixu.knowledge.conversation.ConversationService;
 import cn.zhixu.knowledge.notes.*;
 import cn.zhixu.knowledge.search.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
@@ -35,6 +36,8 @@ class NoteSubmissionTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired ContentService content;
   @Autowired ContentRepository repository;
+  @Autowired LibraryPermissionService permissions;
+  @Autowired LibraryAccessRequestService accessRequests;
   @Autowired GovernanceService governance;
   @Autowired DocumentMetadataService metadata;
   @Autowired NoteService notes;
@@ -207,6 +210,74 @@ class NoteSubmissionTest {
     assertFalse(content.read(reader, submitted.documentId()).content().contains("私有新内容"));
     assertFalse(submissions.origin(reader, submitted.documentId()).sourceBound());
     assertEquals(1, submissions.list(contributor, manual).size());
+  }
+
+  @Test
+  void sharedDirectPublishModeStillRequiresIndependentReviewForNoteDocumentsAndRevisions() {
+    long libraryVersion =
+        jdbc.queryForObject(
+            "SELECT version FROM knowledge_library WHERE id=?", Long.class, targetLibrary);
+    permissions.mode(owner, targetLibrary, "DIRECT_PUBLISH", libraryVersion);
+    permissions.member(
+        owner, targetLibrary, uid(contributor), List.of("READ", "EDIT", "PUBLISH", "REVIEW"));
+
+    long document = submissions.submit(contributor, manual, 0, targetLibrary).documentId();
+    assertTrue(content.read(contributor, document).noteSubmission());
+    assertEquals(403, failure(() -> content.transition(contributor, document, 1, "approve")));
+    content.transition(owner, document, 1, "reject", "请补充说明后再送审");
+    var returned = submissions.list(contributor, manual).getFirst();
+    assertEquals("DRAFT", returned.status());
+    assertEquals("请补充说明后再送审", returned.reviewReason());
+    assertEquals(403, failure(() -> content.transition(contributor, document, 2, "publish")));
+    content.transition(contributor, document, 2, "submit");
+    content.transition(owner, document, 3, "approve");
+    assertEquals("PUBLISHED", submissions.list(contributor, manual).getFirst().status());
+
+    long revision =
+        revisions.create(contributor, document, 4, "补充版本.md", bytes("补充后的笔记正文"), "补充说明");
+    assertEquals(
+        403, failure(() -> revisions.transition(contributor, document, revision, 0, "publish")));
+    revisions.transition(contributor, document, revision, 0, "submit");
+    revisions.transition(owner, document, revision, 1, "approve");
+    assertTrue(content.read(reader, document).content().contains("补充后的笔记正文"));
+
+    long unrelated = content.upload(contributor, targetLibrary, "普通资料.md", bytes("独立资料内容"));
+    assertFalse(content.read(contributor, unrelated).noteSubmission());
+    content.transition(contributor, unrelated, 0, "publish");
+    assertEquals("PUBLISHED", content.read(reader, unrelated).status());
+  }
+
+  @Test
+  void targetsOnlyDiscloseVisibleActiveSharedLibrariesForReadableCurrentNote() {
+    content.member(owner, targetLibrary, uid(contributor), "READER");
+    var sourceTarget =
+        submissions.targets(contributor, manual, 0).stream()
+            .filter(target -> target.id() == targetLibrary)
+            .findFirst()
+            .orElseThrow();
+    assertFalse(sourceTarget.canSubmit());
+    assertFalse(sourceTarget.canRequestEdit());
+    var entry = accessRequests.rotate(owner, targetLibrary, 0);
+    var requestable =
+        submissions.targets(contributor, manual, 0).stream()
+            .filter(target -> target.id() == targetLibrary)
+            .findFirst()
+            .orElseThrow();
+    assertTrue(requestable.canRequestEdit());
+    assertEquals(403, failure(() -> submissions.submit(contributor, manual, 0, targetLibrary)));
+    accessRequests.disable(owner, targetLibrary, entry.version());
+    assertTrue(
+        submissions.targets(contributor, manual, 0).stream()
+            .noneMatch(target -> target.id() == targetLibrary && target.canRequestEdit()));
+    assertEquals(404, failure(() -> submissions.targets(admin, manual, 0)));
+    assertEquals(409, failure(() -> submissions.targets(contributor, manual, 1)));
+    content.revoke(owner, targetLibrary, uid(contributor));
+    assertTrue(
+        submissions.targets(contributor, manual, 0).stream()
+            .noneMatch(target -> target.id() == targetLibrary));
+    long note = derived();
+    sourceAcl(true, List.of(uid(owner)));
+    assertEquals(404, failure(() -> submissions.targets(contributor, note, 1)));
   }
 
   @Test
@@ -442,6 +513,25 @@ class NoteSubmissionTest {
                 .session(session)
                 .content("{\"version\":-1,\"libraryId\":0}"))
         .andExpect(status().isBadRequest());
+    var targets =
+        mvc.perform(
+                get("/api/notes/" + manual + "/submission-targets")
+                    .param("version", "0")
+                    .with(user(contributor))
+                    .session(session))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andReturn()
+            .getResponse();
+    var rows = new ObjectMapper().readTree(targets.getContentAsByteArray());
+    assertTrue(rows.isArray());
+    int matches = 0;
+    for (var row : rows) {
+      if (row.path("id").asLong() != targetLibrary) continue;
+      matches++;
+      assertEquals(com.fasterxml.jackson.databind.node.BooleanNode.TRUE, row.get("canSubmit"));
+    }
+    assertEquals(1, matches);
     jdbc.update("UPDATE app_user SET must_change_password=TRUE WHERE username=?", contributor);
     assertEquals(403, failure(() -> submissions.submit(contributor, manual, 0, targetLibrary)));
   }

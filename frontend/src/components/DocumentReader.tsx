@@ -31,6 +31,7 @@ export interface DocumentReaderProps {
   reviewStatus?: ReactNode;
   reviewTools?: ReactNode;
   headerActions?: ReactNode;
+  returnToNoteSubmission?: boolean;
   onClose: () => void;
   onOpenOrigin: (id: number) => void;
   onCloseComment: () => void;
@@ -40,7 +41,7 @@ export interface DocumentReaderProps {
 
 export default function DocumentReader({
   document, library, userId, commentTarget, reviewRevision, searchMatch,
-  primaryActions, reviewStatus, reviewTools, headerActions, onClose, onOpenOrigin, onCloseComment, onChanged, onDeleted,
+  primaryActions, reviewStatus, reviewTools, headerActions, returnToNoteSubmission, onClose, onOpenOrigin, onCloseComment, onChanged, onDeleted,
 }: DocumentReaderProps) {
   const { message, modal } = App.useApp();
   const root = useRef<HTMLElement>(null);
@@ -54,6 +55,7 @@ export default function DocumentReader({
   } });
   const manage = useReaderFloatingPanel(`${document.id}:manage`);
   const review = useReaderFloatingPanel(`${document.id}:review`);
+  const noteOrigin = useReaderFloatingPanel(`${document.id}:note-origin`);
   const outline = useReaderFloatingPanel(`${document.id}:outline`);
   const [headings, setHeadings] = useState<{ label: string; level: number; target: HTMLElement }[]>([]);
   const [selection, setSelection] = useState<SourceSelection>();
@@ -88,7 +90,11 @@ export default function DocumentReader({
   }
   return <main className="document-reader reader-workspace" aria-label="资料阅读器" tabIndex={-1} ref={root}>
     <header className="reader-workspace-header">
-      <Tooltip title="返回列表（Alt + ←）"><Button type="text" icon={<ArrowLeftOutlined aria-hidden />} aria-label="返回资料列表" onClick={onClose}><span className="reader-back-label">返回</span></Button></Tooltip>
+      <Tooltip title={returnToNoteSubmission ? "返回入库资料（Alt + ←）" : "返回列表（Alt + ←）"}>
+        <Button type="text" icon={<ArrowLeftOutlined aria-hidden />} aria-label={returnToNoteSubmission ? "返回入库资料" : "返回资料列表"} onClick={onClose}>
+          <span className="reader-back-label">返回</span>
+        </Button>
+      </Tooltip>
       <div className="reader-file-identity"><FileTextOutlined aria-hidden /><div><h1 title={document.title}>{document.title}</h1><span>{extension} <span aria-hidden>·</span> V{document.contentRevision ?? 1}</span></div>
         {document.status !== "PUBLISHED" && <Tag>{statuses[document.status] ?? document.status}</Tag>}
         {document.restricted && <Tag>受限资料</Tag>}
@@ -114,6 +120,7 @@ export default function DocumentReader({
         {published && document.parseState === "READY" && <DocumentComments key={`comments:${document.id}:${commentTarget ?? ""}`}
           documentId={document.id} target={commentTarget} canWrite={library?.state === "ACTIVE"} onClose={onCloseComment} />}
         <Button type="text" icon={<InfoCircleOutlined aria-hidden />} aria-expanded={info.open} onClick={() => void (info.open ? info.requestClose() : info.requestOpen())}>资料信息</Button>
+        {document.noteSubmission && <Button type="text" aria-expanded={noteOrigin.open} onClick={() => void (noteOrigin.open ? noteOrigin.requestClose() : noteOrigin.requestOpen())}>核对入库来源</Button>}
         {reviewStatus && <Button type="text" aria-expanded={review.open} onClick={() => void (review.open ? review.requestClose() : review.requestOpen())}>审核进度</Button>}
         {reviewTools}
         <Button type="text" icon={<MoreOutlined aria-hidden />} aria-expanded={manage.open} onClick={() => void (manage.open ? manage.requestClose() : manage.requestOpen())}>更多操作</Button>
@@ -128,7 +135,10 @@ export default function DocumentReader({
     <ReaderFloatingPanel title="资料信息" open={info.open} onClose={() => void info.requestClose()}>
       <dl className="reader-file-facts"><dt>文件</dt><dd>{document.filename}</dd><dt>大小</dt><dd>{(document.byteSize / 1024).toFixed(1)} KB</dd><dt>状态</dt><dd>{statuses[document.status] ?? document.status}</dd></dl>
       <DocumentMetadata document={document} library={library} onChanged={onChanged} onDraftState={onMetadataDraft} />
-      <DocumentNoteOrigin key={`origin:${document.id}`} documentId={document.id} read={onOpenOrigin} />
+      {document.noteSubmission === undefined && extension === "MD" && <DocumentNoteOrigin documentId={document.id} read={onOpenOrigin} />}
+    </ReaderFloatingPanel>
+    <ReaderFloatingPanel title="入库来源" open={noteOrigin.open} onClose={() => void noteOrigin.requestClose()}>
+      <DocumentNoteOrigin documentId={document.id} read={onOpenOrigin} expected />
     </ReaderFloatingPanel>
     <ReaderFloatingPanel title="审核进度与联系人" open={review.open} onClose={() => void review.requestClose()}>{reviewStatus}</ReaderFloatingPanel>
     <ReaderFloatingPanel title="资料管理" open={manage.open} onClose={() => void manage.requestClose()} keepMounted>

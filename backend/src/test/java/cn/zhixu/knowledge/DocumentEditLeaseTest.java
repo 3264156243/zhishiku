@@ -252,7 +252,9 @@ class DocumentEditLeaseTest {
     assertEquals(
         0,
         jdbc.queryForObject(
-            "SELECT COUNT(*) FROM document_task WHERE document_id=?", Long.class, document));
+            "SELECT COUNT(*) FROM document_task WHERE document_id=? AND revision_number<>0",
+            Long.class,
+            document));
   }
 
   @Test
@@ -330,7 +332,9 @@ class DocumentEditLeaseTest {
     assertEquals(
         0,
         jdbc.queryForObject(
-            "SELECT COUNT(*) FROM document_task WHERE document_id=?", Long.class, document));
+            "SELECT COUNT(*) FROM document_task WHERE document_id=? AND revision_number<>0",
+            Long.class,
+            document));
     assertEquals(1, revisions.list(b, document).size());
   }
 

@@ -7,8 +7,10 @@
   width: 100%;
 }
 .document-note-origin {
-  margin: 20px 0;
   overflow-wrap: anywhere;
+}
+.document-note-origin > p {
+  margin: 8px 0;
 }
 .document-note-origin .ant-btn-link {
   height: auto;
@@ -16,7 +18,21 @@
   white-space: normal;
   text-align: left;
 }
-.document-note-origin p {
+.note-origin-evidence {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+.note-origin-evidence li {
+  border-block-start: 1px solid var(--border);
+  padding-block: 12px;
+}
+.note-origin-evidence span {
+  display: block;
+  margin-block-start: 3px;
+}
+.note-origin-evidence blockquote {
+  margin: 8px 0 0;
   white-space: pre-wrap;
-  line-height: 1.8;
+  line-height: 1.65;
 }

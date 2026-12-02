@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, History, NotebookPen, Plus, Save, Send } from 'lucide-react'
 import { aborted, client, denied, problem } from './data/api'
 import { ApiError } from './data/protocol'
-import type { Library, Note } from './data/types'
+import type { Note } from './data/types'
 import { Feedback, Markdown } from './WorkspaceParts'
 import { NoteSubmissionForm, NoteSubmissionHistory } from './NoteSubmissions'
 import { NoteSources } from './NoteSources'
@@ -14,10 +14,10 @@ const noteKey = (id: number) => ['note', id] as const
 const revisionsKey = (id: number) => ['note-history', id] as const
 type Draft = Pick<Note, 'title' | 'content'>
 
-export function NotesPanel({ notes, noteId, onSelect, status, unsaved, libraries, read, citation }: {
+export function NotesPanel({ notes, noteId, onSelect, status, unsaved, read, citation }: {
   notes: Note[]; noteId?: number; onSelect: (id?: number) => void
   status: React.ReactNode; unsaved: React.RefObject<boolean>
-  libraries: Library[]; read: (id: number) => void
+  read: (id: number) => void
   citation: NoteCitation
 }) {
   const cache = useQueryClient()
@@ -50,7 +50,7 @@ export function NotesPanel({ notes, noteId, onSelect, status, unsaved, libraries
       <button type="button" className="back-link" onClick={() => onSelect()}><ArrowLeft size={17} />全部笔记</button>
       {detail.isError && <Feedback error={problem(detail.error)} retry={() => void detail.refetch()} />}
       {retained?.restricted ? <p className="empty">笔记来源受限，正文和历史当前不可访问。</p>
-        : retained ? <NoteEditor key={noteId} initial={retained} verified={verified} unsaved={unsaved} libraries={libraries} read={read} citation={citation} />
+        : retained ? <NoteEditor key={noteId} initial={retained} verified={verified} unsaved={unsaved} read={read} citation={citation} />
         : !detail.isError && <Feedback loading="正在读取笔记…" />}
     </> : <>
       <button type="button" className="primary-button note-new" disabled={creating} onClick={() => void create()}>
@@ -73,8 +73,8 @@ function differs(a: Draft, b: Draft) {
   return a.title !== b.title || a.content !== b.content
 }
 
-function NoteEditor({ initial, verified, unsaved, libraries, read, citation }: {
-  initial: Note; verified: boolean; unsaved: React.RefObject<boolean>; libraries: Library[]; read: (id: number) => void; citation: NoteCitation
+function NoteEditor({ initial, verified, unsaved, read, citation }: {
+  initial: Note; verified: boolean; unsaved: React.RefObject<boolean>; read: (id: number) => void; citation: NoteCitation
 }) {
   const id = initial.id
   const cache = useQueryClient()
@@ -94,6 +94,7 @@ function NoteEditor({ initial, verified, unsaved, libraries, read, citation }: {
   const [submissionHistory, setSubmissionHistory] = useState(false)
   const [submissionError, setSubmissionError] = useState('')
   const [sentVersion, setSentVersion] = useState<number>()
+  const submissionRecords = useRef<HTMLButtonElement>(null)
   const submissionCheck = useRef<AbortController>(null)
   const busy = useRef(false)
   const composition = useRef(false)
@@ -103,6 +104,9 @@ function NoteEditor({ initial, verified, unsaved, libraries, read, citation }: {
   const preview = useMemo(() => previewText
     ? <Markdown content={previewText} /> : <p className="empty">笔记正文为空。</p>, [previewText])
   useEffect(() => () => submissionCheck.current?.abort(), [])
+  useEffect(() => {
+    if (verified && sentVersion != null) submissionRecords.current?.focus()
+  }, [sentVersion, verified])
 
   useLayoutEffect(() => {
     unsaved.current = dirty || composing || saving || restoring
@@ -291,11 +295,11 @@ function NoteEditor({ initial, verified, unsaved, libraries, read, citation }: {
     </details>
     {initial.origin === 'CONVERSATION' && <NoteSources id={id} verified={verified} citation={citation} />}
     <section className="upload-box" aria-label="笔记入库">
-      <button type="button" className="back-link" aria-expanded={submissionHistory} onClick={() => setSubmissionHistory(open => !open)}>入库记录</button>
-      {sentVersion != null && <p className="updated" role="status">笔记 V{sentVersion} 的送审记录已更新。</p>}
+      <button ref={submissionRecords} type="button" className="back-link" aria-expanded={submissionHistory} onClick={() => setSubmissionHistory(open => !open)}>入库记录</button>
+      {sentVersion != null && <p className="updated" role="status">笔记 V{sentVersion} 的送审已登记，可在下方查看处理状态。</p>}
       {submissionHistory && verified && <NoteSubmissionHistory id={id} read={read} />}
     </section>
-    {submission && verified && <NoteSubmissionForm saved={submission} libraries={libraries} onClose={() => setSubmission(undefined)}
+    {submission && verified && <NoteSubmissionForm saved={submission} onClose={() => setSubmission(undefined)}
       onChanged={submissionConflict} onRestricted={current => cache.setQueryData(noteKey(id), current)}
       onSent={version => { setSubmission(undefined); setSentVersion(version); setSubmissionHistory(true) }} />}
     <div className="note-history">

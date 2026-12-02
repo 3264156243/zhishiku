@@ -200,37 +200,45 @@ export function NoteSubmission({
 export function DocumentNoteOrigin({
   documentId,
   read,
+  expected = false,
 }: {
   documentId: number;
   read: (id: number) => void;
+  expected?: boolean;
 }) {
   const origin = useQuery({
     queryKey: ["document-note-origin", documentId],
-    queryFn: async () => (await api<Origin | null>(`/documents/${documentId}/note-origin`)) ?? null,
+    queryFn: async ({ signal }) => (await api<Origin | null>(`/documents/${documentId}/note-origin`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    })) ?? null,
     refetchInterval: 5000,
+    refetchOnMount: "always",
     retry: false,
     gcTime: 0,
   });
   if (origin.isError)
-    return <Alert type="warning" message="入库来源当前不可用" />;
-  if (!origin.data) return null;
+    return <Alert type="warning" showIcon message="暂时无法核对入库来源"
+      action={<Button size="small" onClick={() => void origin.refetch()}>重试</Button>} />;
+  if (!origin.isFetchedAfterMount || origin.isPending)
+    return expected ? <p role="status">正在核对来源权限…</p> : null;
+  if (!origin.data) return expected ? <Empty description="当前没有可用的入库来源" /> : null;
   const value = origin.data;
+  const kind = value.engine === "mock-v1" ? "模拟回答" : "AI 生成";
   return (
     <section className="document-note-origin" aria-label="笔记入库来源">
-      <Alert
-        type="info"
-        message={value.sourceBound ? "问答笔记入库 · 模拟回答" : "个人笔记入库"}
-        description={`提交自笔记版本 ${value.noteVersion}${value.sourceBound ? "，持续绑定原资料权限、有效期与引用版本。" : "。"}`}
-      />
-      {value.evidence.map((source) => (
-        <div key={source.documentId}>
-          <Button type="link" onClick={() => read(source.documentId)}>
-            {source.title}
-          </Button>
-          <span>引用版本 {source.version}</span>
-          <p>{source.snippet}</p>
-        </div>
-      ))}
+      <strong>{value.sourceBound ? `问答笔记入库 · ${kind}` : "个人笔记入库"}</strong>
+      <p className="muted">送审自笔记 V{value.noteVersion}{value.engine && ` · ${value.engine}`}</p>
+      {value.generatedAt && <p className="muted">生成于 <time dateTime={value.generatedAt}>{new Date(value.generatedAt).toLocaleString("zh-CN")}</time></p>}
+      {value.sourceBound && <p className="muted">查看和发布都须满足原资料的权限、有效期及引用版本约束。</p>}
+      {value.evidence.length > 0 && <ul className="note-origin-evidence">
+        {value.evidence.map((source, index) => (
+          <li key={`${source.documentId}:${source.version}:${index}`}>
+            <Button type="link" onClick={() => read(source.documentId)}>{source.title}</Button>
+            <span className="muted">引用版本 V{source.version}</span>
+            {source.snippet && <blockquote>{source.snippet}</blockquote>}
+          </li>
+        ))}
+      </ul>}
     </section>
   );
 }

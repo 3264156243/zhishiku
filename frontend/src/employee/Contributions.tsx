@@ -65,7 +65,7 @@ function ContributionDetails({ id, library, userId, onRead }: {
   const operation = useRef<AbortController>(null)
   const ready = record?.parseState === 'READY'
   const editable = canImport(library) && !blocked
-  const canPublish = library.publishMode === 'DIRECT_PUBLISH' && library.permissions?.includes('PUBLISH')
+  const canPublish = !record?.noteSubmission && library.publishMode === 'DIRECT_PUBLISH' && library.permissions?.includes('PUBLISH')
   const readyDraft = ready && record?.status === 'DRAFT'
 
   useEffect(() => () => operation.current?.abort(), [])
@@ -88,6 +88,7 @@ function ContributionDetails({ id, library, userId, onRead }: {
         setMessage('已请求重新解析。')
       } else {
         if (current.parseState !== 'READY' || current.status !== 'DRAFT') throw new Error('资料状态已变化，请核对最新状态。')
+        if (action === 'publish' && current.noteSubmission) throw new Error('笔记入库资料须提交独立审核。')
         await client.changeDocumentStatus(id, current.version, action, signal)
         setMessage(action === 'submit' ? '已提交审核。可在个人任务查看结果。' : '资料已发布。')
       }

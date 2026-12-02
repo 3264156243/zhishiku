@@ -508,7 +508,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
           </RoutePage>}
           {view.page === 'notes' && <RoutePage title="我的笔记">
             <div className="page-sheet"><NotesPanel notes={notes} status={notesStatus} noteId={view.id}
-              unsaved={noteUnsaved} libraries={libraryQuery.isError ? [] : libraryQuery.data ?? []}
+              unsaved={noteUnsaved}
               citation={(conversationId, turnId, index, id) => openReader({ kind: 'citation', id, conversationId, turnId, index })}
               read={id => openReader({ kind: 'document', id })} onSelect={id => navigate({ page: 'notes', id })} /></div>
           </RoutePage>}

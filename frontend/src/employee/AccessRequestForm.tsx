@@ -11,8 +11,9 @@ function failureText(failure: unknown, code: string) {
   return code ? problem(failure).split(code).join('［访问码］') : problem(failure)
 }
 
-export function AccessRequestForm({ onClose, onSubmitted, onExisting }: {
+export function AccessRequestForm({ onClose, onSubmitted, onExisting, editLibraryId }: {
   onClose: () => void; onSubmitted: () => void; onExisting: () => void
+  editLibraryId?: number
 }) {
   const [code, setCode] = useState('')
   const [target, setTarget] = useState<AccessTarget>()
@@ -29,7 +30,8 @@ export function AccessRequestForm({ onClose, onSubmitted, onExisting }: {
   const term = code.trim()
   const days = Number(duration)
   const maxDays = target ? Math.min(target.maxDurationDays, 30) : 0
-  const choices = target ? supported.filter(permission => target.permissions.includes(permission)) : []
+  const choices = target ? supported.filter(permission => target.permissions.includes(permission) &&
+    (editLibraryId == null || permission !== 'DOWNLOAD')) : []
 
   useEffect(() => () => operation.current?.abort(), [])
   useEffect(() => {
@@ -66,10 +68,14 @@ export function AccessRequestForm({ onClose, onSubmitted, onExisting }: {
           !Number.isInteger(resolved.maxDurationDays) || resolved.maxDurationDays < 1) {
           throw new Error('服务端未返回可申请的阅读权限或期限。')
         }
+        if (editLibraryId != null && (resolved.libraryId !== editLibraryId || !resolved.permissions.includes('EDIT'))) {
+          setCode('')
+          throw new Error('请向所选知识库的负责人获取可申请编辑权限的访问码。')
+        }
         setTarget(resolved)
         setDuration('1')
       } else {
-        const permissions = choices.filter(permission => permission === 'READ' || extras.includes(permission))
+        const permissions = choices.filter(permission => permission === 'READ' || editLibraryId != null || extras.includes(permission))
         await client.applyForAccess({ code: term, permissions, durationDays: days, reason: reason.trim() }, signal)
         signal.throwIfAborted()
         setCode('')
@@ -110,12 +116,12 @@ export function AccessRequestForm({ onClose, onSubmitted, onExisting }: {
           <fieldset className="access-permissions">
             <legend>申请权限</legend>
             {choices.map(permission => <label key={permission}>
-              <input type="checkbox" checked={permission === 'READ' || extras.includes(permission)}
-                disabled={pending || permission === 'READ'} onChange={event => {
+              <input type="checkbox" checked={permission === 'READ' || editLibraryId != null || extras.includes(permission)}
+                disabled={pending || permission === 'READ' || editLibraryId != null} onChange={event => {
                   const enabled = event.currentTarget.checked
                   setExtras(previous => enabled ? [...previous, permission] : previous.filter(item => item !== permission))
                 }} />
-              {accessPermissionLabel(permission)}{permission === 'READ' && '（必选）'}
+              {accessPermissionLabel(permission)}{(permission === 'READ' || editLibraryId != null) && '（必选）'}
             </label>)}
           </fieldset>
           <label>申请期限（天）
@@ -130,7 +136,7 @@ export function AccessRequestForm({ onClose, onSubmitted, onExisting }: {
         </>}
         {error && <Feedback error={error} />}
         <div className="contribution-actions">
-          {existing ? <button type="button" className="primary-button" onClick={onExisting}>查看我的访问申请</button>
+          {existing ? <button type="button" className="primary-button" onClick={onExisting}>{editLibraryId == null ? '查看我的访问申请' : '返回入库'}</button>
             : <button className="primary-button" type="submit" disabled={pending || !term || !!target && !reason.trim()}>
               {pending ? '正在处理…' : target ? '提交申请' : '核对访问码'}
             </button>}

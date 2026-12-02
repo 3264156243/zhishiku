@@ -1,0 +1,53 @@
+.note-submission-form p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.note-submission-form .contribution-select {
+  margin-block: 4px;
+  max-width: none;
+}
+
+.note-submission-form select {
+  min-width: 0;
+  width: 100%;
+}
+
+.note-submission-record {
+  padding-block-end: 8px;
+}
+
+.note-submission-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note-submission-list li {
+  display: grid;
+  gap: 5px;
+  padding: 10px 4px 5px;
+  border-block-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.note-submission-record-title {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+}
+
+.note-submission-record-title svg { color: var(--accent); }
+
+.note-submission-list small,
+.note-submission-list p { color: var(--muted); }
+
+.note-submission-list p { margin: 0; }
+
+.note-submission-list button { justify-self: start; }
+
+@media (max-width: 600px) {
+  .note-submission-form select { min-height: 44px; font-size: 16px; }
+  .note-submission-list button { min-height: 44px; }
+}

@@ -278,7 +278,7 @@ public class ContentService {
         repository.transition(id, version, "DRAFT", "PENDING", null);
       }
       case "publish" -> {
-        if (doc.authorId() != user || !repository.directPublish(doc.libraryId(), user))
+        if (doc.authorId() != user || !repository.directPublish(doc, user))
           throw ApiException.forbidden();
         repository.transition(id, version, "DRAFT", "PUBLISHED", null);
       }

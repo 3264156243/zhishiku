@@ -186,6 +186,7 @@ export interface Document {
   content?: string;
   restricted?: boolean;
   contentRevision?: number;
+  noteSubmission?: boolean;
   parseState?: string;
   mediaType?: string;
   locationsJson?: string;

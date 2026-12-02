@@ -135,6 +135,7 @@ export default function App() {
   const [createOpen, setCreateOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const [reader, setReader] = useState<Document>();
+  const [readerReturn, setReaderReturn] = useState<{ id: number; revision: number }>();
   const [readerSession, setReaderSession] = useState(0);
   // A stable portal keeps notification requests alive while the same controls move between views.
   const [toolbarHost] = useState(() => { const node = window.document.createElement("div"); node.className = "workspace-actions-host"; return node; });
@@ -205,7 +206,15 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, [chatDirty, accessDirty, groupsDirty, qualityDirty, governanceDirty, notesDirty, promptsDirty, configurationDirty, credentialsDirty]);
   function requestReaderClose() {
-    const close = () => { cancelReaderRequest(); setReader(undefined); };
+    const close = () => {
+      if (readerReturn) {
+        setReaderReturn(undefined);
+        void read(readerReturn.id, undefined, undefined, undefined, readerReturn.revision, undefined, true);
+        return;
+      }
+      cancelReaderRequest();
+      setReader(undefined);
+    };
     if (readerDrafts.current.size) modal.confirm({ title: "当前修改尚未保存，确定关闭资料？", zIndex:1800, content: "关闭将放弃当前尚未提交的修改。", okText: "放弃修改并关闭", cancelText: "继续编辑", onOk: close });
     else close();
   }
@@ -326,8 +335,9 @@ export default function App() {
       setBusy(false);
     }
   }
-  async function read(id: number, comment?: number, signal?: AbortSignal, match?: SearchMatch, revision = 0) {
-    if (readerDrafts.current.size) {
+  async function read(id: number, comment?: number, signal?: AbortSignal, match?: SearchMatch, revision = 0,
+    returnTo?: { id: number; revision: number }, confirmedLeave = false) {
+    if (!confirmedLeave && readerDrafts.current.size) {
       const leave = await new Promise<boolean>(resolve => modal.confirm({ title: "当前修改尚未保存，确定切换资料？", zIndex:1800, okText: "放弃修改并切换", cancelText: "继续编辑", onOk: () => resolve(true), onCancel: () => resolve(false) }));
       if (!leave) { if (signal || comment !== undefined) throw new DOMException("打开已取消", "AbortError"); return; }
     }
@@ -342,6 +352,7 @@ export default function App() {
       setCommentTarget(comment);
       setReaderSearchMatch(match);
       setReaderRevision(revision);
+      setReaderReturn(returnTo);
       setReader(value);
     } catch (e) {
       if (comment !== undefined || signal !== undefined) throw e;
@@ -981,12 +992,13 @@ export default function App() {
         </Form>
       </Modal>
       {selected && <LibraryPermissions key={selected.id} library={selected} open={membersOpen} onClose={() => setMembersOpen(false)} />}
-        {reader && <DocumentReader key={`${reader.id}:${readerSession}`} document={reader} library={readerLibrary} userId={user.id} onClose={requestReaderClose} headerActions={<div ref={readerToolbar} className="workspace-actions-slot" />}
+        {reader && <DocumentReader key={`${reader.id}:${readerSession}`} document={reader} library={readerLibrary} userId={user.id} onClose={requestReaderClose}
+          returnToNoteSubmission={readerReturn != null} headerActions={<div ref={readerToolbar} className="workspace-actions-slot" />}
           commentTarget={commentTarget} reviewRevision={readerRevision} searchMatch={readerSearchMatch}
           primaryActions={<>
             {reader.status === "DRAFT" && reader.parseState === "READY" && reader.authorId === user.id && readerLibrary?.state === "ACTIVE" && hasPermission(readerLibrary, "EDIT") && <>
-              {readerLibrary.publishMode === "DIRECT_PUBLISH" && hasPermission(readerLibrary, "PUBLISH") && <Button type="primary" loading={busy} onClick={() => transition("publish")}>发布资料</Button>}
-              <ReviewSubmit id={reader.id} busy={busy} primary={!(readerLibrary.publishMode === "DIRECT_PUBLISH" && hasPermission(readerLibrary, "PUBLISH"))} submit={reviewerId => transition("submit", undefined, reviewerId)} />
+              {!reader.noteSubmission && readerLibrary.publishMode === "DIRECT_PUBLISH" && hasPermission(readerLibrary, "PUBLISH") && <Button type="primary" loading={busy} onClick={() => transition("publish")}>发布资料</Button>}
+              <ReviewSubmit id={reader.id} busy={busy} primary={reader.noteSubmission || !(readerLibrary.publishMode === "DIRECT_PUBLISH" && hasPermission(readerLibrary, "PUBLISH"))} submit={reviewerId => transition("submit", undefined, reviewerId)} />
             </>}
             {reader.status === "PENDING" && reader.authorId !== user.id && readerLibrary?.state === "ACTIVE" && hasPermission(readerLibrary, "REVIEW") && <>
               <ReviewDecision id={reader.id} busy={busy} decide={transition} />
@@ -995,7 +1007,8 @@ export default function App() {
           reviewTools={readerLibrary && (reader.authorId === user.id || hasPermission(readerLibrary,"REVIEW") || hasPermission(readerLibrary,"MANAGE"))
             ? <ReviewProcess id={reader.id} onChanged={async () => { await cache.invalidateQueries(); }} /> : undefined}
           reviewStatus={reader.authorId === user.id && ["DRAFT", "PENDING"].includes(reader.status) && reader.parseState === "READY" ? <ReviewGuidance id={reader.id} pending={reader.status === "PENDING"} /> : undefined}
-          onOpenOrigin={read} onCloseComment={() => setCommentTarget(undefined)}
+          onOpenOrigin={id => void read(id, undefined, undefined, undefined, 0, { id: reader.id, revision: readerRevision })}
+          onCloseComment={() => setCommentTarget(undefined)}
           onChanged={async () => { try { applyReaderRefresh(await api<Document>(`/documents/${reader.id}`)); } catch { closeOpenReader(reader.id); } await cache.invalidateQueries(); }}
           onDeleted={() => { closeOpenReader(reader.id); void cache.invalidateQueries(); }} />}
       <AccountSecurity

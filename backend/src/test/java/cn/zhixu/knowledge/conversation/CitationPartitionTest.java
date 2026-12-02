@@ -30,7 +30,8 @@ class CitationPartitionTest {
         locations,
         "[]",
         "unused",
-        7);
+        7,
+        false);
   }
 
   List<CitationLocator.Capture> split(String body) {

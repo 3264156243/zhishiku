@@ -76,7 +76,8 @@ public class ContentRepository {
       String locationsJson,
       String warningsJson,
       @com.fasterxml.jackson.annotation.JsonIgnore String objectKey,
-      long contentRevision) {}
+      long contentRevision,
+      boolean noteSubmission) {}
 
   public record Summary(
       long id,
@@ -265,8 +266,10 @@ public class ContentRepository {
     if (!canManage(library, user)) throw ApiException.forbidden();
   }
 
-  public boolean directPublish(long library, long user) {
-    return has(library, user, "EDIT")
+  public boolean directPublish(Document document, long user) {
+    long library = document.libraryId();
+    return !document.noteSubmission()
+        && has(library, user, "EDIT")
         && has(library, user, "PUBLISH")
         && "DIRECT_PUBLISH"
             .equals(
@@ -625,8 +628,9 @@ public class ContentRepository {
         jdbc.query(
             """
             SELECT id,library_id,author_id,title,filename,%s AS content,status,version,byte_size,sha256,restricted,deleted_at,
-                parse_state,media_type,%s AS locations_json,%s AS warnings_json,object_key,content_revision
-            FROM knowledge_document WHERE id=?
+                parse_state,media_type,%s AS locations_json,%s AS warnings_json,object_key,content_revision,
+                EXISTS(SELECT 1 FROM note_library_submission s WHERE s.document_id=d.id) AS note_submission
+            FROM knowledge_document d WHERE id=?
             """
                 .formatted(
                     includeBody ? "content" : "''",
@@ -651,7 +655,8 @@ public class ContentRepository {
                     row.getString(15),
                     row.getString(16),
                     row.getString(17),
-                    row.getLong(18)),
+                    row.getLong(18),
+                    row.getBoolean(19)),
             id);
     if (documents.isEmpty()) throw ApiException.hidden();
     Document document = documents.getFirst();
@@ -674,7 +679,8 @@ public class ContentRepository {
         payloads.read(id, null, "LOCATIONS", document.locationsJson()),
         document.warningsJson(),
         document.objectKey(),
-        document.contentRevision());
+        document.contentRevision(),
+        document.noteSubmission());
   }
 
   public long createDocument(

@@ -91,7 +91,8 @@ export default function DocumentVersions({
   const writable = active && hasPermission(library, "EDIT");
   const canReview = active && hasPermission(library, "REVIEW");
   const canManage = active && hasPermission(library, "MANAGE");
-  const canPublish = writable && hasPermission(library, "PUBLISH") && library?.publishMode === "DIRECT_PUBLISH";
+  const libraryAllowsDirectPublish = !document.noteSubmission && library?.publishMode === "DIRECT_PUBLISH";
+  const canPublish = writable && hasPermission(library, "PUBLISH") && libraryAllowsDirectPublish;
   const leaseEnabled = open && writable && document.status === "PUBLISHED" && document.parseState === "READY";
   const lease = useEditLease(document.id, leaseEnabled);
   const draftDirty = note.length > 0 || (!!editing && editedNote !== editing.changeNote);
@@ -186,7 +187,7 @@ export default function DocumentVersions({
           showIcon
           type="info"
           className="content-alert"
-          message={library?.publishMode === "DIRECT_PUBLISH"
+          message={libraryAllowsDirectPublish
             ? "当前发布内容持续可用。有编辑和发布权限的修订作者可直接发布，也可提交给另一位审核者审核。历史版本继续使用当前文档访问范围。"
             : "当前发布内容持续可用，新修订须由另一位审核者批准后生效。历史版本继续使用当前文档访问范围。"}
           description="支持TXT、MD、PDF、DOCX、XLSX、PPTX、PNG/JPG修订。复杂格式先解析，完成后可送审；失败可重试或撤销，旧发布内容持续可用。"

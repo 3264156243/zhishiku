@@ -5,6 +5,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.security.Principal;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -25,7 +27,17 @@ public class NoteSubmissionController {
 
   @GetMapping("/notes/{id}/submissions")
   public Object list(Principal p, @PathVariable long id) {
-    return submissions.list(p.getName(), id);
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(submissions.list(p.getName(), id));
+  }
+
+  @GetMapping("/notes/{id}/submission-targets")
+  public Object targets(
+      Principal p, @PathVariable long id, @PositiveOrZero @RequestParam long version) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(submissions.targets(p.getName(), id, version));
   }
 
   @GetMapping("/documents/{id}/note-origin")

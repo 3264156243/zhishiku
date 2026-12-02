@@ -4,7 +4,7 @@ import { ApiError, readGeneration, retrievalBody, scopeParams, searchParams } fr
 import type { GenerationEvent } from './protocol'
 import type {
   AccessApplication, AccessTarget, Citation, Conversation, ConversationDetail, DocumentSummary, GenerationRecord, Library,
-  CatalogFilter, CursorPage, Favorite, Folder, Note, NoteOrigin, NoteRevision, NoteSubmission, PersonalRequest, PersonalReview, SearchCapabilities,
+  CatalogFilter, CursorPage, Favorite, Folder, Note, NoteOrigin, NoteRevision, NoteSubmission, NoteSubmissionTarget, PersonalRequest, PersonalReview, SearchCapabilities,
   ProcessingTask, ReviewGuidance, SearchHistory, SearchInput, SearchPage, SearchSuggestion, SendRequest, SourceDocument, Tag,
   UploadIdentity, UploadSession, User, WorkspaceSignals,
 } from './types'
@@ -192,6 +192,8 @@ export const client = {
   restoreNote: (id: number, currentVersion: number, targetVersion: number) =>
     api<Note>(`/notes/${id}/restore`, json('POST', { currentVersion, targetVersion })),
   noteSubmissions: (id: number, signal?: AbortSignal) => api<NoteSubmission[]>(`/notes/${id}/submissions`, { signal }),
+  noteSubmissionTargets: (id: number, version: number, signal: AbortSignal) =>
+    api<NoteSubmissionTarget[]>(`/notes/${id}/submission-targets?version=${version}`, { signal }),
   submitNote: (id: number, version: number, libraryId: number, signal: AbortSignal) =>
     api<NoteSubmission>(`/notes/${id}/submissions`, { ...json('POST', { version, libraryId }), signal }),
   listFavorites: (signal?: AbortSignal) => api<Favorite[]>('/search/favorites', { signal }),

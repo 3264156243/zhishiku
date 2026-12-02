@@ -226,7 +226,7 @@ public class OpenKnowledgeWriteService {
     if (action.equals("submit")) {
       if (document.authorId() != user) throw ApiException.forbidden();
     } else if (action.equals("publish")) {
-      if (document.authorId() != user || !repository.directPublish(library, user))
+      if (document.authorId() != user || !repository.directPublish(document, user))
         throw ApiException.forbidden();
     } else if (!repository.has(library, user, "REVIEW") || document.authorId() == user) {
       throw ApiException.forbidden();

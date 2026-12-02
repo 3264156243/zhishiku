@@ -41,6 +41,7 @@ export interface SourceDocument extends DocumentSummary {
   version: number
   mediaType?: string
   locationsJson?: string
+  noteSubmission?: boolean
 }
 
 export interface Note {
@@ -226,6 +227,14 @@ export interface NoteSubmission {
   noteVersion: number
   status: string
   submittedAt: string
+  reviewReason?: string | null
+}
+
+export interface NoteSubmissionTarget {
+  id: number
+  name: string
+  canSubmit: boolean
+  canRequestEdit: boolean
 }
 
 export interface Citation {
