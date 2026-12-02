@@ -17,6 +17,7 @@ import { favoritesKey, useFavorites } from './FavoriteAction'
 import { QuickSearch, SearchPanel, useSearchHistoryWrite } from './SearchPages'
 import { pageLabel, useWorkspaceNavigation } from './navigation'
 import { AnswerFeedback } from './AnswerFeedback'
+import { AnswerNote } from './AnswerNote'
 import { ConversationActions } from './ConversationActions'
 import type { QuickSearchReturn, View } from './navigation'
 
@@ -477,15 +478,22 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
                     const id = turn.evidence[index]?.documentId
                     if (id != null) openReader({ kind: 'citation', id, conversationId: activeId, turnId: turn.id, index })
                   }} />
-                  <AnswerFeedback conversation={activeId} turn={turn.id} available={!turn.evidence.some(item => item.unavailable)}
-                    verified={conversationVerified} readOnly={retainedConversation.state !== 'ACTIVE' || retainedConversation.apiManaged} />
+                  <div className="answer-tools">
+                    <AnswerFeedback conversation={activeId} turn={turn.id} available={!turn.evidence.some(item => item.unavailable)}
+                      verified={conversationVerified} readOnly={retainedConversation.state !== 'ACTIVE' || retainedConversation.apiManaged} />
+                    <AnswerNote conversation={activeId} turn={turn.id} available={!turn.evidence.some(item => item.unavailable)}
+                      verified={conversationVerified} onOpen={id => navigate({ page: 'notes', id })} />
+                  </div>
                 </article>)}
                 {attempt && !retainedDetail!.turns.some(turn => turn.id === attempt.turnId) && <div className="pending-turn">
                   <Question text={attempt.request.question} />
                   {attempt.phase === 'UNRESOLVED'
                     ? <div className="error-row" role="alert">
                       <span>{attempt.message}</span>
-                      {attempt.retry ? <button type="button" onClick={() => void recheck(activeId, true)}>重试提交</button>
+                      {attempt.retry ? <button type="button" onClick={() => {
+                        setStopMessages(previous => ({ ...previous, [activeId]: '' }))
+                        void recheck(activeId, true)
+                      }}>重试提交</button>
                         : <button type="button" onClick={() => void recheck(activeId)}>核对结果</button>}
                     </div>
                     : <><Feedback loading={generationLabels[attempt.phase]} />{attempt.text && <p className="live-answer">{attempt.text}</p>}</>}
@@ -501,6 +509,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
           {view.page === 'notes' && <RoutePage title="我的笔记">
             <div className="page-sheet"><NotesPanel notes={notes} status={notesStatus} noteId={view.id}
               unsaved={noteUnsaved} libraries={libraryQuery.isError ? [] : libraryQuery.data ?? []}
+              citation={(conversationId, turnId, index, id) => openReader({ kind: 'citation', id, conversationId, turnId, index })}
               read={id => openReader({ kind: 'document', id })} onSelect={id => navigate({ page: 'notes', id })} /></div>
           </RoutePage>}
           {view.page === 'search' && <RoutePage title="企业搜索">

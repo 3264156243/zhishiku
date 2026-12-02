@@ -38,6 +38,7 @@ class ApiCredentialsTest {
   @Autowired OpenKnowledgeService open;
   @Autowired OpenConversationService openConversations;
   @Autowired ConversationService conversations;
+  @Autowired cn.zhixu.knowledge.conversation.GenerationAttemptService attempts;
   @Autowired ModelCallLedger ledger;
   @Autowired ContentService content;
   @Autowired JdbcTemplate jdbc;
@@ -91,12 +92,14 @@ class ApiCredentialsTest {
               "document_provenance_source",
               "document_provenance_library",
               "document_metadata_history",
+              "governance_todo_acknowledgement",
               "document_metadata",
               "document_search_chunk",
               "document_text_chunk",
               "revision_text_chunk",
               "document_revision",
-              "document_acl"))
+              "document_acl",
+              "document_task"))
         jdbc.update(
             "DELETE FROM "
                 + table
@@ -680,6 +683,148 @@ class ApiCredentialsTest {
     } finally {
       release.countDown();
     }
+  }
+
+  @Test
+  void apiGenerationHistoryAndStopRequireOriginalCredentialScopeAndMembership() throws Exception {
+    var issued = issue(Set.of("KNOWLEDGE_ASK"));
+    var p = principal(issued);
+    long id = openConversations.create(p, a, UUID.randomUUID().toString(), "停止权限").id();
+    String key = UUID.randomUUID().toString();
+    attempts.begin(reader, id, 0, key, "私有问题不得回显", null);
+    String route = "/api/open/v1/libraries/" + a + "/conversations/" + id + "/generations";
+    mvc.perform(get(route).header("Authorization", "Bearer " + issued.secret()))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.data[0].requestKey").value(key))
+        .andExpect(
+            content()
+                .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("私有问题"))));
+    var other = issue(Set.of("KNOWLEDGE_ASK"));
+    assertEquals(404, failure(() -> openConversations.cancel(principal(other), a, id, key)));
+    var narrow = issue(Set.of("SEARCH"));
+    assertEquals(403, failure(() -> openConversations.generations(principal(narrow), a, id)));
+    assertEquals(404, failure(() -> openConversations.cancel(p, b, id, key)));
+    mvc.perform(
+            post(route + "/" + key + "/cancel")
+                .header("Authorization", "Bearer " + issued.secret()))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.data.state").value("CANCEL_REQUESTED"));
+    assertEquals("CANCEL_REQUESTED", openConversations.cancel(p, a, id, key).state());
+    assertEquals(
+        1,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM audit_event WHERE actor=? AND"
+                + " action='GENERATION_CANCEL_REQUESTED'",
+            Integer.class,
+            reader));
+    content.revoke(owner, a, readerId);
+    assertEquals(404, failure(() -> openConversations.generations(p, a, id)));
+    assertEquals(404, failure(() -> openConversations.cancel(p, a, id, key)));
+  }
+
+  @Test
+  void apiStopRejectsUnexpectedInputsAndStaleCredentialsWithoutChangingAttempt() throws Exception {
+    var issued = issue(Set.of("KNOWLEDGE_ASK"));
+    var p = principal(issued);
+    long id = openConversations.create(p, a, UUID.randomUUID().toString(), "停止参数").id();
+    String key = UUID.randomUUID().toString();
+    attempts.begin(reader, id, 0, key, "差旅", null);
+    String route = "/api/open/v1/libraries/" + a + "/conversations/" + id + "/generations";
+    mvc.perform(
+            post(route + "/" + key + "/cancel?force=true")
+                .header("Authorization", "Bearer " + issued.secret()))
+        .andExpect(status().isBadRequest());
+    mvc.perform(
+            post(route + "/" + key + "/cancel")
+                .header("Authorization", "Bearer " + issued.secret())
+                .contentType("application/json")
+                .content("{}"))
+        .andExpect(status().isBadRequest());
+    assertEquals(400, failure(() -> openConversations.cancel(p, a, id, "invalid")));
+    assertEquals("PREPARING", openConversations.generations(p, a, id).getFirst().state());
+    credentials.rotate(reader, p.credentialId(), 0, settings(Set.of("KNOWLEDGE_ASK"), Set.of(a)));
+    assertEquals(401, failure(() -> openConversations.cancel(p, a, id, key)));
+    assertEquals("PREPARING", attempts.history(reader, id).getFirst().state());
+  }
+
+  @Test
+  void apiStopAuditFailureRollsBackStateAndExpiredAttemptStopsWithoutCallingModel() {
+    var p = principal(issue(Set.of("KNOWLEDGE_ASK")));
+    long id = openConversations.create(p, a, UUID.randomUUID().toString(), "停止原子性").id();
+    String key = UUID.randomUUID().toString();
+    var handle = attempts.begin(reader, id, 0, key, "差旅", null);
+    doThrow(new org.springframework.dao.DataIntegrityViolationException("private audit failure"))
+        .when(audit)
+        .record(eq(reader), eq("API_V1_CONVERSATION_GENERATION_STOPPED"), anyString(), any());
+    assertThrows(
+        org.springframework.dao.DataAccessException.class,
+        () -> openConversations.cancel(p, a, id, key));
+    assertEquals("PREPARING", attempts.history(reader, id).getFirst().state());
+    reset(audit);
+    doReturn(time.plusSeconds(60)).when(clock).instant();
+    assertEquals("TIMED_OUT", openConversations.cancel(p, a, id, key).state());
+    assertEquals("TIMED_OUT", openConversations.cancel(p, a, id, key).state());
+    assertEquals(
+        504,
+        assertThrows(
+                cn.zhixu.knowledge.conversation.GenerationControl.Stopped.class,
+                () -> attempts.check(handle))
+            .status);
+    assertEquals(
+        0L,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM model_call WHERE conversation_id=?", Long.class, id));
+  }
+
+  @Test
+  void apiCancellationDuringModelCallRejectsLateResultAndPreservesActualUsage() throws Exception {
+    var p = principal(issue(Set.of("KNOWLEDGE_ASK")));
+    long id = openConversations.create(p, a, UUID.randomUUID().toString(), "停止并发").id();
+    String key = UUID.randomUUID().toString();
+    var entered = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    doAnswer(
+            call -> {
+              entered.countDown();
+              assertTrue(resume.await(10, TimeUnit.SECONDS));
+              return "停止后不应写入的合成回答";
+            })
+        .when(answerModel)
+        .answer();
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var pending = pool.submit(() -> openConversations.send(p, a, id, 0, key, "差旅"));
+      try {
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        assertEquals(
+            "CANCEL_REQUESTED",
+            pool.submit(() -> openConversations.cancel(p, a, id, key))
+                .get(3, TimeUnit.SECONDS)
+                .state());
+        resume.countDown();
+        var failure =
+            assertThrows(ExecutionException.class, () -> pending.get(5, TimeUnit.SECONDS));
+        assertEquals(409, assertInstanceOf(ApiException.class, failure.getCause()).status);
+      } finally {
+        resume.countDown();
+      }
+    }
+    assertEquals("CANCELLED", openConversations.generations(p, a, id).getFirst().state());
+    assertTrue(openConversations.detail(p, a, id).turns().isEmpty());
+    assertEquals(0, openConversations.detail(p, a, id).conversation().version());
+    assertEquals(
+        "SUCCEEDED",
+        jdbc.queryForObject(
+            "SELECT state FROM model_call WHERE conversation_id=?", String.class, id));
+    assertEquals(409, failure(() -> openConversations.send(p, a, id, 0, key, "差旅")));
+    assertEquals(
+        1L,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM model_call WHERE conversation_id=?", Long.class, id));
+    reset(answerModel);
+    assertEquals(
+        1, openConversations.send(p, a, id, 0, UUID.randomUUID().toString(), "差旅").turns().size());
   }
 
   @Test

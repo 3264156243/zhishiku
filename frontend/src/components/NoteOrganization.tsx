@@ -61,8 +61,8 @@ export function NoteSources({ noteId, read }: { noteId: number; read: (id: numbe
   if (origin.isError) return <Alert type="warning" message="来源当前不可用，旧引用已隐藏" action={<Button onClick={() => origin.refetch()}>重试来源</Button>} />;
   if (!origin.data) return null;
   return <section className="note-sources" aria-label="问答来源">
-    <h3>问答来源</h3><Tag>AI来源：模拟回答</Tag><p>生成于 {new Date(origin.data.generatedAt).toLocaleString("zh-CN")}。引用失效或权限变化后，这篇笔记的正文、历史和导出会受限。</p>
-    {!origin.data.evidence.length && <p>转存时没有匹配的资料来源；模型尚未接入。</p>}
+    <h3>问答来源</h3><Tag>{origin.data.engine === "mock-v1" ? "AI来源：模拟回答" : `AI生成 · ${origin.data.engine}`}</Tag><p>生成于 {new Date(origin.data.generatedAt).toLocaleString("zh-CN")}。引用失效或权限变化后，这篇笔记的正文、历史和导出会受限。</p>
+    {!origin.data.evidence.length && <p>该历史转存记录没有保存资料引用。</p>}
     {origin.data.evidence.map(e => <div key={e.documentId}><Button type="link" onClick={() => read(e.documentId)}>{e.title}</Button><span>引用版本 {e.version} · 打开当前授权资料</span><p>{e.snippet}</p></div>)}
   </section>;
 }

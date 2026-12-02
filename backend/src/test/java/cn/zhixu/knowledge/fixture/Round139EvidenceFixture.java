@@ -1,8 +1,11 @@
 package cn.zhixu.knowledge.fixture;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.Principal;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.context.annotation.Profile;
@@ -76,5 +79,38 @@ public class Round139EvidenceFixture {
       turns.add(turn);
     }
     return Map.of("items", turns);
+  }
+
+  @GetMapping("/api/admin/round139/note/{id}")
+  public org.springframework.http.ResponseEntity<Object> noteFingerprint(
+      Principal actor, @PathVariable long id) throws Exception {
+    guard(actor);
+    var result =
+        jdbc.queryForObject(
+            "SELECT id,version,title,content FROM personal_note WHERE id=?",
+            (row, index) -> {
+              var values = new LinkedHashMap<String, Object>();
+              values.put("id", row.getLong("id"));
+              values.put("version", row.getLong("version"));
+              String content = row.getString("content");
+              values.put("contentLength", content.length());
+              values.put("contentSha256", fingerprint(content));
+              values.put("titleSha256", fingerprint(row.getString("title")));
+              return (Object) values;
+            },
+            id);
+    return org.springframework.http.ResponseEntity.ok()
+        .cacheControl(org.springframework.http.CacheControl.noStore())
+        .body(result);
+  }
+
+  private String fingerprint(String value) {
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+    } catch (java.security.NoSuchAlgorithmException failure) {
+      throw new IllegalStateException(failure);
+    }
   }
 }

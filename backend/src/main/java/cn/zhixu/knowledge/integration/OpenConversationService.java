@@ -154,6 +154,24 @@ public class OpenConversationService {
     return result;
   }
 
+  public java.util.List<GenerationAttemptService.View> generations(
+      ApiCredentialPrincipal principal, long library, long id) {
+    authorize(principal, library, false);
+    requireBinding(principal, library, id);
+    var result = attempts.history(principal.getName(), id);
+    credentials.used(principal, "CONVERSATION_GENERATIONS_READ");
+    return result;
+  }
+
+  public GenerationAttemptService.View cancel(
+      ApiCredentialPrincipal principal, long library, long id, String requestKey) {
+    authorize(principal, library, false);
+    requireBinding(principal, library, id);
+    var result = attempts.cancel(principal.getName(), id, requestKey);
+    credentials.used(principal, "CONVERSATION_GENERATION_STOPPED");
+    return result;
+  }
+
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public ConversationService.Detail send(
       ApiCredentialPrincipal principal,

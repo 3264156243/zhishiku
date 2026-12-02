@@ -6,16 +6,19 @@ import { ApiError } from './data/protocol'
 import type { Library, Note } from './data/types'
 import { Feedback, Markdown } from './WorkspaceParts'
 import { NoteSubmissionForm, NoteSubmissionHistory } from './NoteSubmissions'
+import { NoteSources } from './NoteSources'
+import type { NoteCitation } from './NoteSources'
 
 export const notesKey = ['notes'] as const
 const noteKey = (id: number) => ['note', id] as const
 const revisionsKey = (id: number) => ['note-history', id] as const
 type Draft = Pick<Note, 'title' | 'content'>
 
-export function NotesPanel({ notes, noteId, onSelect, status, unsaved, libraries, read }: {
+export function NotesPanel({ notes, noteId, onSelect, status, unsaved, libraries, read, citation }: {
   notes: Note[]; noteId?: number; onSelect: (id?: number) => void
   status: React.ReactNode; unsaved: React.RefObject<boolean>
   libraries: Library[]; read: (id: number) => void
+  citation: NoteCitation
 }) {
   const cache = useQueryClient()
   const [creating, setCreating] = useState(false)
@@ -25,6 +28,9 @@ export function NotesPanel({ notes, noteId, onSelect, status, unsaved, libraries
     queryKey: noteKey(noteId ?? 0), queryFn: ({ signal }) => client.getNote(noteId!, signal),
     enabled: noteId != null, refetchInterval: 8_000,
   })
+  const retained = detail.isError && detail.error instanceof ApiError && [401, 403, 404].includes(detail.error.status)
+    ? undefined : detail.data
+  const verified = !detail.isError && detail.isFetchedAfterMount
 
   async function create() {
     if (locked.current) return
@@ -42,10 +48,10 @@ export function NotesPanel({ notes, noteId, onSelect, status, unsaved, libraries
   return <div className="panel-body note-panel">
     {noteId != null ? <>
       <button type="button" className="back-link" onClick={() => onSelect()}><ArrowLeft size={17} />全部笔记</button>
-      {detail.isError ? <Feedback error={problem(detail.error)} retry={() => void detail.refetch()} />
-        : detail.isPending ? <Feedback loading="正在读取笔记…" />
-        : detail.data.restricted ? <p className="empty">笔记来源受限，正文和历史当前不可访问。</p>
-        : <NoteEditor key={noteId} initial={detail.data} unsaved={unsaved} libraries={libraries} read={read} />}
+      {detail.isError && <Feedback error={problem(detail.error)} retry={() => void detail.refetch()} />}
+      {retained?.restricted ? <p className="empty">笔记来源受限，正文和历史当前不可访问。</p>
+        : retained ? <NoteEditor key={noteId} initial={retained} verified={verified} unsaved={unsaved} libraries={libraries} read={read} citation={citation} />
+        : !detail.isError && <Feedback loading="正在读取笔记…" />}
     </> : <>
       <button type="button" className="primary-button note-new" disabled={creating} onClick={() => void create()}>
         <Plus size={17} />{creating ? '创建中…' : '新建笔记'}
@@ -67,8 +73,8 @@ function differs(a: Draft, b: Draft) {
   return a.title !== b.title || a.content !== b.content
 }
 
-function NoteEditor({ initial, unsaved, libraries, read }: {
-  initial: Note; unsaved: React.RefObject<boolean>; libraries: Library[]; read: (id: number) => void
+function NoteEditor({ initial, verified, unsaved, libraries, read, citation }: {
+  initial: Note; verified: boolean; unsaved: React.RefObject<boolean>; libraries: Library[]; read: (id: number) => void; citation: NoteCitation
 }) {
   const id = initial.id
   const cache = useQueryClient()
@@ -113,11 +119,11 @@ function NoteEditor({ initial, unsaved, libraries, read }: {
   }, [dirty, composing, saving, restoring])
 
   const history = useQuery({
-    queryKey: revisionsKey(id), queryFn: ({ signal }) => client.noteHistory(id, signal), enabled: historyOpen,
+    queryKey: revisionsKey(id), queryFn: ({ signal }) => client.noteHistory(id, signal), enabled: verified && historyOpen,
   })
   const historical = useQuery({
     queryKey: [...revisionsKey(id), revision], queryFn: ({ signal }) => client.noteRevision(id, revision!, signal),
-    enabled: historyOpen && revision != null && !history.isError,
+    enabled: verified && historyOpen && revision != null && !history.isError,
   })
 
   function replaceDraft(next: Draft) {
@@ -171,7 +177,7 @@ function NoteEditor({ initial, unsaved, libraries, read }: {
   }
 
   async function save(expected = base, decision = false) {
-    if (busy.current || composition.current || conflicted && !decision) return
+    if (!verified || busy.current || composition.current || conflicted && !decision) return
     const submitted = latest.current
     if (!differs(submitted, expected)) {
       if (decision) synchronize(expected)
@@ -200,7 +206,7 @@ function NoteEditor({ initial, unsaved, libraries, read }: {
   }
 
   async function startSubmission() {
-    if (busy.current || composition.current || conflicted || submissionCheck.current) return
+    if (!verified || busy.current || composition.current || conflicted || submissionCheck.current) return
     const controller = new AbortController()
     submissionCheck.current = controller
     setPreparing(true)
@@ -226,13 +232,13 @@ function NoteEditor({ initial, unsaved, libraries, read }: {
   }
 
   useEffect(() => {
-    if (!dirty || saving || restoring || composing || conflicted || error || preparing) return
+    if (!verified || !dirty || saving || restoring || composing || conflicted || error || preparing) return
     const timer = setTimeout(() => void save(), 950)
     return () => clearTimeout(timer)
-  }, [draft, base, dirty, saving, restoring, composing, conflicted, error, preparing])
+  }, [draft, base, dirty, saving, restoring, composing, conflicted, error, preparing, verified])
 
   async function restore(version: number) {
-    if (busy.current || composition.current || conflicted || dirty && !window.confirm('恢复该版本会替换当前草稿。确定恢复？')) return
+    if (!verified || busy.current || composition.current || conflicted || dirty && !window.confirm('恢复该版本会替换当前草稿。确定恢复？')) return
     busy.current = true
     setRestoring(true)
     setError('')
@@ -243,7 +249,7 @@ function NoteEditor({ initial, unsaved, libraries, read }: {
     finally { busy.current = false; setRestoring(false) }
   }
 
-  return <section className="note-editor" aria-label="笔记编辑器">
+  return <section className="note-editor" aria-label="笔记编辑器" hidden={!verified}>
     <h3>{base.title}</h3>
     <div className="note-editor-state">
       <span className="updated" role="status">{restoring ? '正在恢复版本…' : saving ? '正在保存…'
@@ -283,12 +289,13 @@ function NoteEditor({ initial, unsaved, libraries, read }: {
       <summary>Markdown 预览</summary>
       <div className="note-text">{preview}</div>
     </details>
+    {initial.origin === 'CONVERSATION' && <NoteSources id={id} verified={verified} citation={citation} />}
     <section className="upload-box" aria-label="笔记入库">
       <button type="button" className="back-link" aria-expanded={submissionHistory} onClick={() => setSubmissionHistory(open => !open)}>入库记录</button>
       {sentVersion != null && <p className="updated" role="status">笔记 V{sentVersion} 的送审记录已更新。</p>}
-      {submissionHistory && <NoteSubmissionHistory id={id} read={read} />}
+      {submissionHistory && verified && <NoteSubmissionHistory id={id} read={read} />}
     </section>
-    {submission && <NoteSubmissionForm saved={submission} libraries={libraries} onClose={() => setSubmission(undefined)}
+    {submission && verified && <NoteSubmissionForm saved={submission} libraries={libraries} onClose={() => setSubmission(undefined)}
       onChanged={submissionConflict} onRestricted={current => cache.setQueryData(noteKey(id), current)}
       onSent={version => { setSubmission(undefined); setSentVersion(version); setSubmissionHistory(true) }} />}
     <div className="note-history">

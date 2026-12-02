@@ -50,6 +50,20 @@ export interface Note {
   version: number
   restricted?: boolean
   updatedAt?: string
+  origin?: string
+}
+
+export interface NoteOrigin {
+  noteId: number
+  conversationId: number
+  turnId: number
+  libraryId: number
+  engine: string
+  strategy: string
+  generatedAt: string
+  savedAt: string
+  restricted: boolean
+  evidence: (Evidence & { version: number | null; snippet?: string | null })[]
 }
 
 export interface CitationLocation {

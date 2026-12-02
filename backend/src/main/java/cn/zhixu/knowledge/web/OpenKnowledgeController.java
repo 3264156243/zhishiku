@@ -149,6 +149,34 @@ public class OpenKnowledgeController {
         throw new ApiException(400, "包含不支持或重复的查询参数");
   }
 
+  @GetMapping("/v1/libraries/{libraryId}/conversations/{conversationId}/generations")
+  public org.springframework.http.ResponseEntity<Envelope> generations(
+      @AuthenticationPrincipal ApiCredentialPrincipal principal,
+      @PathVariable long libraryId,
+      @PathVariable long conversationId,
+      HttpServletRequest request) {
+    parameters(request);
+    return org.springframework.http.ResponseEntity.ok()
+        .cacheControl(org.springframework.http.CacheControl.noStore())
+        .body(new Envelope(conversations.generations(principal, libraryId, conversationId)));
+  }
+
+  @PostMapping(
+      "/v1/libraries/{libraryId}/conversations/{conversationId}/generations/{requestKey}/cancel")
+  public org.springframework.http.ResponseEntity<Envelope> cancelGeneration(
+      @AuthenticationPrincipal ApiCredentialPrincipal principal,
+      @PathVariable long libraryId,
+      @PathVariable long conversationId,
+      @PathVariable String requestKey,
+      HttpServletRequest request) {
+    parameters(request);
+    if (request.getContentLengthLong() > 0 || request.getHeader("Transfer-Encoding") != null)
+      throw new ApiException(400, "停止生成不接受请求正文");
+    return org.springframework.http.ResponseEntity.ok()
+        .cacheControl(org.springframework.http.CacheControl.noStore())
+        .body(new Envelope(conversations.cancel(principal, libraryId, conversationId, requestKey)));
+  }
+
   @GetMapping("/v1/libraries")
   public Object libraries(
       @AuthenticationPrincipal ApiCredentialPrincipal p, HttpServletRequest request) {

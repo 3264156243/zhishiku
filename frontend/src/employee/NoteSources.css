@@ -1,0 +1,8 @@
+.zhixu-workspace .employee-note-sources { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 14px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.zhixu-workspace .employee-note-sources summary { width: fit-content; min-height: 36px; cursor: pointer; }
+.zhixu-workspace .employee-note-sources p { margin-top: 8px; overflow-wrap: anywhere; max-width: 65ch; }
+.zhixu-workspace .employee-note-sources ul { margin-top: 12px; padding: 0; list-style: none; }
+.zhixu-workspace .employee-note-sources li { margin-bottom: 16px; }
+.zhixu-workspace .employee-note-sources button { max-width: 100%; min-height: 44px; text-align: left; }
+.zhixu-workspace .employee-note-sources button span { min-width: 0; overflow-wrap: anywhere; }
+.zhixu-workspace .employee-note-sources blockquote { margin: 8px 0 0; padding: 10px 12px; background: var(--canvas); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }

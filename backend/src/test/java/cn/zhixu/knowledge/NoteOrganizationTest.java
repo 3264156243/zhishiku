@@ -235,6 +235,117 @@ class NoteOrganizationTest {
   }
 
   @Test
+  void scopedGroundedAnswerCanBeSavedWithActualEngineAndOriginAndRemainsDynamicallyRestricted()
+      throws Exception {
+    long id = conversations.createScoped(owner, List.of(library), "单库范围真实来源").id();
+    var detail = conversations.send(owner, id, 0, UUID.randomUUID().toString(), "差旅");
+    long turn = detail.turns().getFirst().id();
+    // Saved-answer protocol fixture: no provider call and no model-quality claim.
+    jdbc.update(
+        "UPDATE conversation_turn SET"
+            + " engine='approved-real-contract',prompt_source='BUILTIN',prompt_revision=2,answer='由当前授权制度生成的答案'"
+            + " WHERE id=?",
+        turn);
+    var saved = conversion.save(owner, id, turn, 1);
+    assertTrue(saved.content().contains("## AI回答"));
+    assertFalse(saved.content().contains("模拟回答"));
+    assertEquals("approved-real-contract", origins.detail(owner, saved.id()).engine());
+    assertEquals(library, origins.detail(owner, saved.id()).libraryId());
+    assertEquals(document, origins.detail(owner, saved.id()).evidence().getFirst().documentId());
+    var exported = new ByteArrayOutputStream();
+    notes.exportMarkdown(owner, saved.id(), 0, (name, size) -> exported);
+    assertTrue(exported.toString(StandardCharsets.UTF_8).contains("AI来源标记：AI生成"));
+    assertFalse(exported.toString(StandardCharsets.UTF_8).contains("未接真实模型"));
+    assertEquals(saved.id(), conversion.save(owner, id, turn, 1).id());
+    jdbc.update(
+        "UPDATE knowledge_document SET restricted=TRUE,version=version+1 WHERE id=?", document);
+    assertTrue(notes.get(owner, saved.id()).restricted());
+    assertEquals("", notes.get(owner, saved.id()).content());
+    assertEquals(409, failure(() -> conversion.save(owner, id, turn, 1)));
+    assertEquals(
+        404,
+        assertThrows(
+                ApiException.class,
+                () ->
+                    notes.exportMarkdown(
+                        owner, saved.id(), 0, (name, size) -> new ByteArrayOutputStream()))
+            .status);
+  }
+
+  @Test
+  void allAccessibleScopeUsesActualSingleSourceRatherThanScopePlaceholder() {
+    long id = conversations.createScoped(owner, List.of(), "全部范围单来源").id();
+    var detail = conversations.send(owner, id, 0, UUID.randomUUID().toString(), "差旅");
+    var saved = conversion.save(owner, id, detail.turns().getFirst().id(), 1);
+    assertEquals(library, origins.detail(owner, saved.id()).libraryId());
+    assertFalse(notes.get(owner, saved.id()).restricted());
+  }
+
+  @Test
+  void ungroundedRealAnswerAndCrossLibraryHistoricalDependencyCannotBeSaved() throws Exception {
+    long id = conversations.createScoped(owner, List.of(library), "不支持的来源").id();
+    var detail = conversations.send(owner, id, 0, UUID.randomUUID().toString(), "差旅");
+    long turn = detail.turns().getFirst().id();
+    jdbc.update(
+        "UPDATE conversation_turn SET"
+            + " engine='approved-real-contract',prompt_source='GENERAL',strategy='assistant-general-v1'"
+            + " WHERE id=?",
+        turn);
+    assertEquals(409, failure(() -> conversion.save(owner, id, turn, 1)));
+    long other = content.createLibrary(owner, "历史依赖库", "");
+    try {
+      content.member(owner, other, uid(reader), "REVIEWER");
+      long source =
+          content.upload(owner, other, "历史住宿.txt", "住宿秘密正文".getBytes(StandardCharsets.UTF_8));
+      content.transition(owner, source, 0, "submit");
+      content.transition(reader, source, 1, "approve");
+      jdbc.update(
+          "UPDATE conversation_turn SET"
+              + " engine='mock-v1',prompt_source='NOT_CALLED',strategy='authorized-keyword-v1'"
+              + " WHERE id=?",
+          turn);
+      var dependency = new ConversationService.Evidence(source, 2L, null, null, false);
+      String json =
+          new com.fasterxml.jackson.databind.ObjectMapper()
+              .writeValueAsString(
+                  Map.of(
+                      "retainedTurns", 1, "omittedTurns", 0, "dependencies", List.of(dependency)));
+      jdbc.update("UPDATE conversation_turn SET context_json=? WHERE id=?", json, turn);
+      // Include both current readable libraries, while keeping the answer citations in A.
+      jdbc.update("UPDATE knowledge_conversation SET scope_json='[]' WHERE id=?", id);
+      assertEquals(409, failure(() -> conversion.save(owner, id, turn, 1)));
+      assertEquals(
+          0,
+          jdbc.queryForObject(
+              "SELECT COUNT(*) FROM personal_note_origin WHERE owner_id=?",
+              Long.class,
+              uid(owner)));
+    } finally {
+      for (String table :
+          List.of(
+              "document_metadata_history",
+              "governance_todo_acknowledgement",
+              "document_metadata",
+              "document_search_chunk",
+              "document_tag",
+              "document_text_chunk",
+              "revision_text_chunk",
+              "document_revision",
+              "document_acl",
+              "document_task")) {
+        jdbc.update(
+            "DELETE FROM "
+                + table
+                + " WHERE document_id IN (SELECT id FROM knowledge_document WHERE library_id=?)",
+            other);
+      }
+      jdbc.update("DELETE FROM knowledge_document WHERE library_id=?", other);
+      jdbc.update("DELETE FROM library_member WHERE library_id=?", other);
+      jdbc.update("DELETE FROM knowledge_library WHERE id=?", other);
+    }
+  }
+
+  @Test
   void conversionPreservesQuestionMockOriginAndVersionWithoutEmbeddingSourceInEditableBody()
       throws Exception {
     var d = chat(owner);

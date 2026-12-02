@@ -1,0 +1,16 @@
+.zhixu-workspace .answer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding-left: 46px; margin-top: 10px; }
+.zhixu-workspace .answer-tools .answer-feedback-entry { padding-left: 0; margin-top: 0; }
+.zhixu-workspace dialog.answer-note-panel { inset: 0; margin: auto; width: min(560px, calc(100vw - 32px)); height: fit-content; max-height: calc(100dvh - 32px); border-radius: 14px; }
+.zhixu-workspace .answer-note-panel .modal-inner { height: auto; }
+.zhixu-workspace .answer-note-body { padding: 20px 24px 24px; overflow: auto; }
+.zhixu-workspace .answer-note-question { font-size: 16px; line-height: 1.6; font-weight: 600; overflow-wrap: anywhere; }
+.zhixu-workspace .answer-note-hint { margin-top: 12px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.zhixu-workspace .answer-note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 20px; }
+.zhixu-workspace .answer-note-actions .primary-button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 16px; }
+.zhixu-workspace .answer-note-body .error-row, .zhixu-workspace .answer-note-body .waiting { margin-top: 12px; }
+@media (max-width: 600px) {
+  .zhixu-workspace .answer-tools { padding-left: 0; }
+  .zhixu-workspace .answer-tools .back-link { min-height: 44px; }
+  .zhixu-workspace .answer-note-body { padding: 16px; }
+  .zhixu-workspace dialog.answer-note-panel { max-height: calc(100dvh - 20px); }
+}

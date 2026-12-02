@@ -125,7 +125,7 @@ public class NoteService {
             "SELECT id,title,content,version FROM personal_note WHERE id=? AND owner_id=?"
                 + (origin == null
                     ? " AND NOT EXISTS(SELECT 1 FROM personal_note_origin o WHERE"
-                          + " o.note_id=personal_note.id)"
+                        + " o.note_id=personal_note.id)"
                     : ""),
             (r, n) -> new Note(r.getLong(1), r.getString(2), r.getString(3), r.getLong(4)),
             id,
@@ -253,7 +253,11 @@ public class NoteService {
   private String originMarkdown(NoteOriginService.Origin origin) {
     if (origin == null) return "";
     var text =
-        new StringBuilder("\n## 问答来源\n\nAI来源标记：模拟模型（未接真实模型）\n\n生成时间：")
+        new StringBuilder("\n## 问答来源\n\nAI来源标记：")
+            .append(origin.engine().equals("mock-v1") ? "模拟模型" : "AI生成")
+            .append("\n\n模型：")
+            .append(literal(origin.engine()))
+            .append("\n\n生成时间：")
             .append(origin.generatedAt())
             .append("\n\n策略：")
             .append(origin.strategy())

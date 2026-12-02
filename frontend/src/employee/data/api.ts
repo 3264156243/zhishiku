@@ -4,7 +4,7 @@ import { ApiError, readGeneration, retrievalBody, scopeParams, searchParams } fr
 import type { GenerationEvent } from './protocol'
 import type {
   AccessApplication, AccessTarget, Citation, Conversation, ConversationDetail, DocumentSummary, GenerationRecord, Library,
-  CatalogFilter, CursorPage, Favorite, Folder, Note, NoteRevision, NoteSubmission, PersonalRequest, PersonalReview, SearchCapabilities,
+  CatalogFilter, CursorPage, Favorite, Folder, Note, NoteOrigin, NoteRevision, NoteSubmission, PersonalRequest, PersonalReview, SearchCapabilities,
   ProcessingTask, ReviewGuidance, SearchHistory, SearchInput, SearchPage, SearchSuggestion, SendRequest, SourceDocument, Tag,
   UploadIdentity, UploadSession, User, WorkspaceSignals,
 } from './types'
@@ -182,6 +182,9 @@ export const client = {
   listTags: (id: number, signal?: AbortSignal) => api<Tag[]>(`/libraries/${id}/tags`, { signal }),
   listNotes: (signal?: AbortSignal) => api<Note[]>('/notes', { signal }),
   getNote: (id: number, signal?: AbortSignal) => api<Note>(`/notes/${id}`, { signal }),
+  noteOrigin: (id: number, signal?: AbortSignal) => api<NoteOrigin | null>(`/notes/${id}/origin`, { signal }),
+  saveAnswerNote: (conversation: number, turn: number, version: number, signal: AbortSignal) =>
+    api<Note>(`/conversations/${conversation}/turns/${turn}/note`, { ...json('POST', { version }), signal }),
   createNote: () => api<{ id: number }>('/notes', json('POST', { title: '未命名笔记', content: '', version: 0 })),
   saveNote: (id: number, note: Pick<Note, 'title' | 'content' | 'version'>) => api<Note>(`/notes/${id}`, json('PUT', note)),
   noteHistory: (id: number, signal?: AbortSignal) => api<NoteRevision[]>(`/notes/${id}/history`, { signal }),
