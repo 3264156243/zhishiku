@@ -160,9 +160,11 @@ export function NoteSubmissionForm({ saved, onClose, onSent, onChanged, onRestri
     <div className="panel-body">
       <form className="note-editor note-submission-form" onSubmit={event => { event.preventDefault(); void submit() }}>
         <p>将已保存的 <strong>笔记 V{saved.version}</strong> 交由知识库审核。审核通过后才发布。</p>
-        <p className="updated">{saved.origin === 'CONVERSATION'
-          ? '提交版本保留 AI 来源与引用。引用的权限或有效期变化后，入库资料仍受限制。'
-          : '提交时保留当前版本，笔记之后的修改需要另行送审。'}</p>
+        <p className="updated">{saved.writingBound
+          ? '审核人和读者都需要原参考资料权限。入库后仍会核对原资料版本和有效期。'
+          : saved.origin === 'CONVERSATION'
+            ? '提交版本保留 AI 来源与引用。引用的权限或有效期变化后，入库资料仍受限制。'
+            : '提交时保留当前版本，笔记之后的修改需要另行送审。'}</p>
         <label className="contribution-select">目标共享库
           <select required disabled={pending || !choices?.length} value={target?.id ?? ''}
             onChange={event => { setLibraryId(Number(event.target.value) || undefined); setError(''); setRequestMessage('') }}>

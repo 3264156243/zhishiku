@@ -1,4 +1,4 @@
-// node tools/note-writing-acceptance-e2e.cjs 047-01|047-02|047-03 [--with-references]
+// node tools/note-writing-acceptance-e2e.cjs 047-01|047-02|047-03 [--with-references|--with-submission]
 // Starts an isolated Java/H2 API, HTTP model protocol fixture and Edge on random loopback ports.
 // Uses synthetic text only. The configured writing adapter makes real HTTP requests to the fixture.
 const assert = require('node:assert/strict');
@@ -15,8 +15,10 @@ const root = path.resolve(__dirname, '..');
 const local = path.join(root, '.local');
 const selected = process.argv[2];
 assert(/^047-0[123]$/.test(selected || ''), 'Choose an original TC-047 case');
-const withReferences = process.argv[3] === '--with-references';
-const round = withReferences ? 146 : 145;
+const withSubmission = process.argv[3] === '--with-submission';
+assert(!withSubmission || selected === '047-01', 'Round 147 checks extend TC-047-01');
+const withReferences = withSubmission || process.argv[3] === '--with-references';
+const round = withSubmission ? 147 : withReferences ? 146 : 145;
 const caseId = 'TC-' + selected;
 const run = fs.mkdtempSync(path.join(local, 'round' + round + '-' + selected + '-'));
 const playwright = process.env.PLAYWRIGHT_MODULE || path.join(
@@ -37,7 +39,7 @@ const content = prefix + selection + suffix;
 const proposed = '精简后的建议 **保留 Markdown** 😀';
 const timeoutMs = 20_000;
 let model, java, preview, browser, api, ui, baseline, failure, details;
-let javaPort, javaLog = '', logStream, launchError, browserVersion, frontendEntrypointSha256;
+let javaPort, javaLog = '', logStream, launchError, browserVersion, frontendEntrypointSha256, adminEntrypointSha256;
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const tidy = error => credentials.reduce((value, secret) =>
@@ -253,6 +255,7 @@ function selectionRequest(note, selectedText, operation) {
 async function startBrowser() {
   const frontend = path.join(root, 'frontend');
   frontendEntrypointSha256 = digest(fs.readFileSync(path.join(frontend, 'dist/workspace.html')));
+  if (withSubmission) adminEntrypointSha256 = digest(fs.readFileSync(path.join(frontend, 'dist/index.html')));
   const { preview: startPreview } = await import(
     pathToFileURL(path.join(frontend, 'node_modules/vite/dist/node/index.js')));
   process.chdir(frontend);
@@ -263,7 +266,7 @@ async function startBrowser() {
   browserVersion = browser.version();
 }
 
-async function openEditor(actor, note, width) {
+async function openAs(actor, routePath, width) {
   const context = await browser.newContext({
     storageState: await actor.http.storageState(), viewport: { width, height: width === 390 ? 844 : 960 },
     serviceWorkers: 'block',
@@ -273,7 +276,12 @@ async function openEditor(actor, note, width) {
   page.on('pageerror', error => browserErrors.push(tidy(error)));
   await context.route('**/*', route => new URL(route.request().url()).origin === ui
     ? route.continue() : route.abort());
-  await page.goto(ui + '/workspace/notes/' + note.id);
+  await page.goto(ui + routePath);
+  return page;
+}
+
+async function openEditor(actor, note, width) {
+  const page = await openAs(actor, '/workspace/notes/' + note.id, width);
   await region(page, '笔记编辑器').waitFor();
   return page;
 }
@@ -319,11 +327,13 @@ async function generate(page, dialog, note) {
   return result;
 }
 
-async function screenshot(page, name) {
+async function screenshot(page, name, dialog = panel(page)) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
     'Viewport must not overflow: ' + name);
-  assert(await panel(page).evaluate(node => node.scrollWidth <= node.clientWidth + 1),
-    'Writing dialog must fit: ' + name);
+  if (dialog) {
+    assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1),
+      'Dialog must fit: ' + name);
+  }
   const filename = caseId + '-' + name + '.png';
   await page.screenshot({ path: path.join(run, filename), animations: 'disabled' });
   screenshots.push(filename);
@@ -550,17 +560,24 @@ async function main() {
   await startApi();
   const admin = await login('round145_admin', bootstrap);
   baseline = await call(admin, 'get', '/admin/round145/baseline');
-  assert.deepEqual(baseline, { schema: withReferences ? 91 : 90, notes: 0, users: 1, libraries: 0, writingCalls: 0 });
+  const schema = withSubmission ? 92 : withReferences ? 91 : 90;
+  assert.deepEqual(baseline, { schema, notes: 0, users: 1, libraries: 0, writingCalls: 0 });
   const owner = await account(admin, 'round145_owner');
   await startBrowser();
   if (withReferences) {
     const { verifyReferences } = require('./note-writing-reference-acceptance-e2e.cjs');
-    details = await verifyReferences(selected, {
+    const context = {
       admin, owner, account, call, hit, createNote, selectionRequest, notePath, writing,
-      expectModel, waitSeen, openEditor, openWriting, browserResponse, generate, fingerprint: fingerprints,
+      expectModel, waitSeen, openAs, openEditor, openWriting, browserResponse, generate, fingerprint: fingerprints,
       ledger, screenshot, body, button, normalized, record, assertNoStore, digest,
       noteTitle, prefix, selection, suffix, proposed, modelCalls,
-    });
+    };
+    if (withSubmission) {
+      context.submission = require('./note-writing-submission-acceptance-e2e.cjs');
+      details = { references: await verifyReferences(selected, context) };
+    } else {
+      details = await verifyReferences(selected, context);
+    }
   } else if (selected === '047-01') {
     const peer = await account(admin, 'round145_peer');
     details = await normal(admin, owner, peer);
@@ -613,12 +630,14 @@ main().catch(error => {
     environment: {
       database: 'isolated H2 MySQL mode', schema: baseline?.schema, initialEmptyBaseline: Boolean(baseline),
       browser: 'Microsoft Edge', browserVersion, frontendEntrypointSha256,
+      ...(adminEntrypointSha256 ? { adminEntrypointSha256 } : {}),
       model: 'OpenAI-compatible loopback protocol fixture',
     },
     syntheticOnly: true, realLanguageModel: false, languageGenerations: 0,
     checks, browserErrors, fixtureErrors, screenshots, requests, modelCalls, details, error: failure,
   };
-  const series = withReferences ? 'note-writing-reference-acceptance-' : 'note-writing-acceptance-';
+  const series = withSubmission ? 'note-writing-submission-acceptance-'
+    : withReferences ? 'note-writing-reference-acceptance-' : 'note-writing-acceptance-';
   const destination = path.join(root, 'docs/evidence', series + selected + '-summary.json');
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.writeFileSync(destination, JSON.stringify(result, null, 2) + '\n');

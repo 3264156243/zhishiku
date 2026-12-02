@@ -39,6 +39,10 @@ public class NoteWritingReferences {
     return !approvedLibraries.isEmpty();
   }
 
+  int configuredLibraryCount() {
+    return approvedLibraries.size();
+  }
+
   boolean approved(List<Source> sources) {
     for (var source : sources) {
       if (!approvedLibraries.contains(source.libraryId())) return false;

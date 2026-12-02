@@ -8,6 +8,7 @@ import {
   InputNumber,
   List,
   Select,
+  Skeleton,
   Space,
   Spin,
   Tag,
@@ -48,7 +49,116 @@ type Capabilities = {
 };
 const base = "/admin/model-configuration";
 
-export default function ModelConfiguration({
+type WritingModelStatus = {
+  enabled: boolean;
+  model: string | null;
+  approvedAccountCount: number;
+  approvedLibraryCount: number;
+  monthlyCallLimit: number;
+  timeoutSeconds: number;
+  usage: {
+    month: string;
+    started: number;
+    succeeded: number;
+    failed: number;
+    inProgress: number;
+    expired: number;
+    reported: number;
+    simulated: number;
+    inputTokens: string | null;
+    outputTokens: string | null;
+  };
+};
+
+const count = new Intl.NumberFormat("zh-CN");
+const tokenCount = (value: string | null) =>
+  value === null ? "未知" : count.format(BigInt(value));
+
+function WritingModelOverview() {
+  const status = useQuery({
+    queryKey: ["writing-model-status"],
+    queryFn: ({ signal }) =>
+      api<WritingModelStatus>("/admin/writing-model/status", { signal }),
+    refetchOnMount: "always",
+    retry: false,
+    gcTime: 0,
+  });
+  const value = status.isError ? undefined : status.data;
+  const usage = value?.usage;
+  return (
+    <section className="writing-model-overview" aria-label="写作模型">
+      <header>
+        <h2>写作模型</h2>
+        {value && (
+          <Tag color={value.enabled ? "green" : undefined}>
+            {value.enabled ? "已启用" : "未启用"}
+          </Tag>
+        )}
+        {value && (
+          <Button loading={status.isFetching} onClick={() => void status.refetch()}>
+            刷新写作模型状态
+          </Button>
+        )}
+      </header>
+      {status.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          message="写作模型状态读取失败"
+          action={
+            <Button loading={status.isFetching} onClick={() => void status.refetch()}>
+              重新读取
+            </Button>
+          }
+        />
+      ) : value && usage ? (
+        <div className="writing-model-overview-body">
+          <section aria-label="写作模型部署配置">
+            <h3>部署配置</h3>
+            <p>由部署参数提供。启用状态仅反映当前配置。</p>
+            <dl className="writing-model-settings">
+              <div><dt>模型标识</dt><dd>{value.model ?? "未启用"}</dd></div>
+              <div><dt>获批账号</dt><dd>{count.format(value.approvedAccountCount)} 个</dd></div>
+              <div><dt>获批知识库</dt><dd>{count.format(value.approvedLibraryCount)} 个</dd></div>
+              <div><dt>每账号月额度</dt><dd>{count.format(value.monthlyCallLimit)} 次</dd></div>
+              <div><dt>请求超时</dt><dd>{count.format(value.timeoutSeconds)} 秒</dd></div>
+            </dl>
+          </section>
+          <section aria-label="写作模型月度用量">
+            <h3>{usage.month} 用量</h3>
+            <p>按北京时间自然月汇总。令牌数按已收到的用量回执统计。</p>
+            <dl className="writing-model-usage">
+              <div><dt>已开始</dt><dd>{count.format(usage.started)}</dd></div>
+              <div><dt>成功</dt><dd>{count.format(usage.succeeded)}</dd></div>
+              <div><dt>失败</dt><dd>{count.format(usage.failed)}</dd></div>
+              <div><dt>进行中</dt><dd>{count.format(usage.inProgress)}</dd></div>
+              <div><dt>超时未结算</dt><dd>{count.format(usage.expired)}</dd></div>
+              <div><dt>模拟调用</dt><dd>{count.format(usage.simulated)}</dd></div>
+              <div><dt>有用量回执</dt><dd>{count.format(usage.reported)}</dd></div>
+              <div><dt>输入令牌</dt><dd>{tokenCount(usage.inputTokens)}</dd></div>
+              <div><dt>输出令牌</dt><dd>{tokenCount(usage.outputTokens)}</dd></div>
+            </dl>
+          </section>
+        </div>
+      ) : (
+        <div role="status" aria-label="正在读取写作模型状态">
+          <Skeleton active paragraph={{ rows: 2 }} title={false} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function ModelConfiguration(props: { onDirtyChange: (value: boolean) => void }) {
+  return (
+    <div className="model-configuration-page">
+      <WritingModelOverview />
+      <RetrievalModelConfiguration {...props} />
+    </div>
+  );
+}
+
+function RetrievalModelConfiguration({
   onDirtyChange,
 }: {
   onDirtyChange: (value: boolean) => void;

@@ -1,0 +1,1 @@
+CREATE INDEX ix_note_writing_call_budget_month ON note_writing_call(budget_month);

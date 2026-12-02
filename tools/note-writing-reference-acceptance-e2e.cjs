@@ -104,9 +104,19 @@ async function normal(ctx) {
   const page = await ctx.openEditor(owner, note, 1440);
   const dialog = await ctx.openWriting(page, note, selection, 'SUMMARIZE');
   await addReference(ctx, dialog, source, ref.excerpt);
-  const plan = ctx.expectModel('SUMMARIZE', selection, { references: [ref.excerpt], result: proposed });
-  const reply = await ctx.generate(page, dialog, note);
-  await ctx.waitSeen(plan);
+  if (ctx.submission) await ctx.submission.verifyModelStatus(ctx, 'empty');
+  const plan = ctx.expectModel('SUMMARIZE', selection, {
+    references: [ref.excerpt], result: proposed, mode: ctx.submission ? 'hold' : 'success',
+  });
+  const pending = ctx.generate(page, dialog, note);
+  pending.catch(() => {});
+  try {
+    await ctx.waitSeen(plan);
+    if (ctx.submission) await ctx.submission.verifyModelStatus(ctx, 'running');
+  } finally {
+    plan.release.resolve();
+  }
+  const reply = await pending;
   assert.equal(reply.status(), 200);
   ctx.assertNoStore(reply);
   const command = reply.request().postDataJSON();
@@ -141,11 +151,17 @@ async function normal(ctx) {
   const markdown = await hit(owner, 'get', noteRoute + '/export?format=md&version=' + saved.version);
   assert.equal(markdown.status(), 200);
   assert((await markdown.text()).includes(proposed));
-  assert.deepEqual(await call(owner, 'get', noteRoute + '/submission-targets?version=' + saved.version), []);
-  assert.equal((await hit(owner, 'post', noteRoute + '/submissions', {
-    version: saved.version, libraryId: source.libraryId,
-  })).status(), 409);
-  record('确认后仅替换选区并固定来源文档版本，版本历史和重复回执一致；带写作来源的笔记禁止提交入库');
+  let publication;
+  if (ctx.submission) {
+    record('确认仅替换选区且固定资料版本，版本历史与重复回执一致');
+    publication = await ctx.submission.verifyPublishedSubmission(ctx, page, saved, source);
+  } else {
+    assert.deepEqual(await call(owner, 'get', noteRoute + '/submission-targets?version=' + saved.version), []);
+    assert.equal((await hit(owner, 'post', noteRoute + '/submissions', {
+      version: saved.version, libraryId: source.libraryId,
+    })).status(), 409);
+    record('确认后仅替换选区并固定来源文档版本，版本历史和重复回执一致；带写作来源的笔记禁止提交入库');
+  }
 
   await revoke(ctx, source);
   const restricted = await call(owner, 'get', noteRoute);
@@ -176,7 +192,10 @@ async function normal(ctx) {
   assert.deepEqual(await storedSources(ctx, saved), dependencies);
   assert.equal(ctx.modelCalls.length, 1);
   record('已保存笔记随来源撤权隐藏标题和内容，阻止搜索、历史、恢复、导出、附件与提交，重新授权后恢复读取');
-  return { selectedExcerptSha256: digest(ref.excerpt), dependencies, saved: after };
+  const deployment = ctx.submission && await ctx.submission.verifyAdminModelPage(ctx);
+  if (publication) await ctx.submission.verifyPinnedSource(ctx, source, publication);
+  return { selectedExcerptSha256: digest(ref.excerpt), dependencies, saved: after,
+    ...(publication ? { submission: publication.receipt, deployment } : {}) };
 }
 
 async function failures(ctx) {

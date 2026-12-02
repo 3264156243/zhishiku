@@ -70,6 +70,14 @@ public class NoteWritingModelService {
     approvedAccount(actor);
   }
 
+  int configuredAccountCount() {
+    return approvedUsers.size();
+  }
+
+  int monthlyLimit() {
+    return monthlyLimit;
+  }
+
   public String generate(
       String actor,
       long noteId,

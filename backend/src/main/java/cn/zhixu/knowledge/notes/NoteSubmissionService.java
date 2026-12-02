@@ -32,9 +32,14 @@ public class NoteSubmissionService {
       boolean sourceBound,
       String engine,
       Instant generatedAt,
-      List<cn.zhixu.knowledge.conversation.ConversationService.Evidence> evidence) {}
+      List<cn.zhixu.knowledge.conversation.ConversationService.Evidence> evidence,
+      boolean writingBound) {}
 
   private record Dependency(long documentId, long libraryId, long version, String kind) {}
+
+  private record DependencyKey(long documentId, String kind) {}
+
+  private record SourcePlan(Set<Long> libraries, Map<DependencyKey, Dependency> dependencies) {}
 
   private static final String SUBMISSION_SELECT =
       """
@@ -46,6 +51,7 @@ public class NoteSubmissionService {
   private final JdbcTemplate jdbc;
   private final NoteService notes;
   private final NoteOriginService origins;
+  private final NoteWritingProvenance writing;
   private final ContentRepository content;
   private final ContentService workflow;
   private final AuditService audit;
@@ -55,6 +61,7 @@ public class NoteSubmissionService {
       JdbcTemplate jdbc,
       NoteService notes,
       NoteOriginService origins,
+      NoteWritingProvenance writing,
       ContentRepository content,
       ContentService workflow,
       AuditService audit,
@@ -62,6 +69,7 @@ public class NoteSubmissionService {
     this.jdbc = jdbc;
     this.notes = notes;
     this.origins = origins;
+    this.writing = writing;
     this.content = content;
     this.workflow = workflow;
     this.audit = audit;
@@ -70,45 +78,10 @@ public class NoteSubmissionService {
 
   public Submission submit(String actor, long noteId, long version, long libraryId) {
     long uid = origins.user(actor);
-    // Discover immutable provenance before locking, then acquire all affected libraries in order.
-    var stored =
-        jdbc.query(
-            "SELECT library_id,evidence_json,context_sources_json FROM personal_note_origin WHERE"
-                + " note_id=? AND owner_id=?",
-            (r, n) ->
-                Map.entry(
-                    r.getLong(1),
-                    java.util.stream.Stream.concat(
-                            origins.decode(r.getString(2)).stream(),
-                            r.getString(3) == null
-                                ? java.util.stream.Stream.empty()
-                                : origins.decode(r.getString(3)).stream())
-                        .toList()),
-            noteId,
-            uid);
+    var initialSources = sourcePlan(actor, uid, noteId);
     Set<Long> libraries = new TreeSet<>();
     libraries.add(libraryId);
-    Set<Long> sourceLibraries = new TreeSet<>();
-    List<Dependency> dependencies = new ArrayList<>();
-    if (!stored.isEmpty()) {
-      sourceLibraries.add(stored.getFirst().getKey());
-      for (var evidence : stored.getFirst().getValue()) {
-        if (evidence.documentId() == null || evidence.unavailable()) throw ApiException.hidden();
-        long sourceId = evidence.documentId();
-        var source = content.metadata(sourceId);
-        dependencies.add(
-            new Dependency(sourceId, source.libraryId(), evidence.version(), "REQUIRED"));
-        dependencies.addAll(inherited(sourceId));
-        sourceLibraries.add(source.libraryId());
-        sourceLibraries.addAll(
-            jdbc.query(
-                "SELECT source_library_id FROM document_provenance_library WHERE document_id=?",
-                (r, n) -> r.getLong(1),
-                sourceId));
-      }
-    }
-    dependencies.forEach(d -> sourceLibraries.add(d.libraryId()));
-    libraries.addAll(sourceLibraries);
+    libraries.addAll(initialSources.libraries());
     for (long library : libraries) content.lock(library);
     if (!content.has(libraryId, uid, "EDIT")) throw ApiException.forbidden();
     content.requireWritable(libraryId);
@@ -122,9 +95,12 @@ public class NoteSubmissionService {
             uid);
     if (versions.isEmpty()) throw ApiException.hidden();
     if (versions.getFirst() != version) throw ApiException.conflict();
+    // Writing may add dependencies concurrently. A new scope requires rebuilding the full lock
+    // set before any note, document, or audit writes.
+    var sources = sourcePlan(actor, uid, noteId);
+    if (!initialSources.equals(sources)) throw ApiException.conflict();
     var note = notes.get(actor, noteId);
     if (note.restricted()) throw ApiException.hidden();
-    if (note.writingBound()) throw new ApiException(409, "含写作参考资料的笔记暂不支持提交入库");
     var origin = origins.detail(actor, noteId);
     var previous =
         jdbc.query(
@@ -156,18 +132,19 @@ public class NoteSubmissionService {
         version,
         libraryId,
         encode(origin));
-    if (origin != null) {
-      // Descendant observations catch scheduled replacements and subsequent edits anywhere in the
-      // chain.
-      var direct = dependencies.stream().filter(d -> d.kind().equals("REQUIRED")).toList();
-      for (var source : direct) dependencies.addAll(successors(source.documentId()));
-      for (long library : sourceLibraries) {
+    if (!sources.libraries().isEmpty()) {
+      var observations = new LinkedHashMap<>(sources.dependencies());
+      for (var source : sources.dependencies().values()) {
+        if (source.kind().equals("REQUIRED"))
+          for (var successor : successors(source.documentId())) observe(observations, successor);
+      }
+      for (long library : sources.libraries()) {
         jdbc.update(
             "INSERT INTO document_provenance_library(document_id,source_library_id) VALUES (?,?)",
             documentId,
             library);
       }
-      for (var source : dependencies.stream().distinct().toList())
+      for (var source : observations.values())
         jdbc.update(
             "INSERT INTO"
                 + " document_provenance_source(document_id,source_document_id,source_library_id,source_version,dependency_kind)"
@@ -182,6 +159,60 @@ public class NoteSubmissionService {
     audit.record(actor, "NOTE_SUBMITTED_TO_LIBRARY", "DOCUMENT", documentId);
     origins.user(actor);
     return submission(documentId);
+  }
+
+  private SourcePlan sourcePlan(String actor, long uid, long noteId) {
+    Set<Long> libraries = new TreeSet<>();
+    Map<DependencyKey, Dependency> dependencies = new LinkedHashMap<>();
+    for (var source : writing.sources(actor, noteId)) {
+      addSource(libraries, dependencies, source.documentId(), source.libraryId(), source.version());
+    }
+    var stored =
+        jdbc.query(
+            "SELECT library_id,evidence_json,context_sources_json FROM personal_note_origin WHERE"
+                + " note_id=? AND owner_id=?",
+            (r, n) ->
+                Map.entry(
+                    r.getLong(1),
+                    java.util.stream.Stream.concat(
+                            origins.decode(r.getString(2)).stream(),
+                            r.getString(3) == null
+                                ? java.util.stream.Stream.empty()
+                                : origins.decode(r.getString(3)).stream())
+                        .toList()),
+            noteId,
+            uid);
+    for (var entry : stored) {
+      libraries.add(entry.getKey());
+      for (var evidence : entry.getValue()) {
+        if (evidence.documentId() == null || evidence.unavailable()) throw ApiException.hidden();
+        var source = content.metadata(evidence.documentId());
+        addSource(libraries, dependencies, source.id(), source.libraryId(), evidence.version());
+      }
+    }
+    dependencies.values().forEach(dependency -> libraries.add(dependency.libraryId()));
+    return new SourcePlan(libraries, dependencies);
+  }
+
+  private void addSource(
+      Set<Long> libraries,
+      Map<DependencyKey, Dependency> dependencies,
+      long document,
+      long library,
+      long version) {
+    observe(dependencies, new Dependency(document, library, version, "REQUIRED"));
+    for (var dependency : inherited(document)) observe(dependencies, dependency);
+    libraries.addAll(
+        jdbc.queryForList(
+            "SELECT source_library_id FROM document_provenance_library WHERE document_id=?",
+            Long.class,
+            document));
+  }
+
+  private static void observe(Map<DependencyKey, Dependency> dependencies, Dependency dependency) {
+    var key = new DependencyKey(dependency.documentId(), dependency.kind());
+    var previous = dependencies.putIfAbsent(key, dependency);
+    if (previous != null && !previous.equals(dependency)) throw ApiException.conflict();
   }
 
   private List<Dependency> inherited(long document) {
@@ -232,7 +263,6 @@ public class NoteSubmissionService {
     var current = notes.get(actor, note);
     if (current.restricted()) throw ApiException.hidden();
     if (current.version() != version) throw ApiException.conflict();
-    if (current.writingBound()) return List.of();
     var libraries =
         content.libraries(uid).stream()
             .filter(
@@ -294,18 +324,24 @@ public class NoteSubmissionService {
     content.requireReadable(document, uid);
     var results =
         jdbc.query(
-            "SELECT note_version,origin_json FROM note_library_submission WHERE document_id=?",
+            """
+            SELECT s.note_version,s.origin_json,EXISTS (
+              SELECT 1 FROM document_provenance_source p WHERE p.document_id=s.document_id)
+            FROM note_library_submission s WHERE s.document_id=?
+            """,
             (r, n) -> {
               String value = r.getString(2);
               try {
                 var origin =
                     value == null ? null : mapper.readValue(value, NoteOriginService.Origin.class);
+                boolean writingBound = origin == null && r.getBoolean(3);
                 return new Origin(
                     r.getLong(1),
-                    origin != null,
+                    origin != null || writingBound,
                     origin == null ? null : origin.engine(),
                     origin == null ? null : origin.generatedAt(),
-                    origin == null ? List.of() : origin.evidence());
+                    origin == null ? List.of() : origin.evidence(),
+                    writingBound);
               } catch (java.io.IOException e) {
                 throw new IllegalStateException("Invalid submission provenance", e);
               }

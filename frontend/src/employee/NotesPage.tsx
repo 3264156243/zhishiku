@@ -353,7 +353,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   }
 
   async function startSubmission() {
-    if (!canShow || writingBound || offline || recovery || pendingRestore || busy.current || composition.current || conflicted || submissionCheck.current) return
+    if (!canShow || offline || recovery || pendingRestore || busy.current || composition.current || conflicted || submissionCheck.current) return
     const controller = new AbortController()
     submissionCheck.current = controller
     setPreparing(true)
@@ -363,7 +363,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
       const saved = await save()
       if (!saved || controller.signal.aborted) return
       const current = await client.getNote(id, AbortSignal.any([controller.signal, deadline()]))
-      if (current.restricted || current.writingBound) cache.setQueryData(noteKey(id), current)
+      if (current.restricted) cache.setQueryData(noteKey(id), current)
       else if (current.version !== saved.version) submissionConflict(current)
       else if (differs(latest.current, current)) setSubmissionError('请先保存当前变更，再提交入库。')
       else setSubmission(current)
@@ -474,9 +474,9 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
         <button type="button" className="back-link" disabled={saving || editorBlocked || offline || composing || conflicted || !dirty} onClick={() => void save()}>
           <Save size={16} />立即保存
         </button>
-        {!writingBound && <button type="button" className="back-link" disabled={saving || editorBlocked || offline || composing || conflicted} onClick={() => void startSubmission()}>
+        <button type="button" className="back-link" disabled={saving || editorBlocked || offline || composing || conflicted} onClick={() => void startSubmission()}>
           <Send size={16} />{preparing ? '正在核对版本…' : '提交入库'}
-        </button>}
+        </button>
         <button type="button" className="back-link" disabled={!canShow || offline || editorBlocked}
           onClick={() => setFilingOpen(true)}><FolderOpen size={16} />整理分类</button>
         <button type="button" className="back-link" disabled={!canShow || offline || editorBlocked}
@@ -534,12 +534,12 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
       <div className="note-text">{preview}</div>
     </details>
     {initial.origin === 'CONVERSATION' && <NoteSources id={id} verified={canShow} citation={citation} />}
-    {!writingBound && <section className="upload-box" aria-label="笔记入库">
+    <section className="upload-box" aria-label="笔记入库">
       <button ref={submissionRecords} type="button" className="back-link" aria-expanded={submissionHistory} onClick={() => setSubmissionHistory(open => !open)}>入库记录</button>
       {sentVersion != null && <p className="updated" role="status">笔记 V{sentVersion} 的送审已登记，可在下方查看处理状态。</p>}
       {submissionHistory && canShow && <NoteSubmissionHistory id={id} read={read} />}
-    </section>}
-    {submission && canShow && !writingBound && <NoteSubmissionForm saved={submission} onClose={() => setSubmission(undefined)}
+    </section>
+    {submission && canShow && <NoteSubmissionForm saved={submission} onClose={() => setSubmission(undefined)}
       onChanged={submissionConflict} onRestricted={current => cache.setQueryData(noteKey(id), current)}
       onSent={version => { setSubmission(undefined); setSentVersion(version); setSubmissionHistory(true) }} />}
     <div className="note-history">

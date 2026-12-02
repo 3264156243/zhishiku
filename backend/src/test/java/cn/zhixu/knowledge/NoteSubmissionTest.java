@@ -135,6 +135,17 @@ class NoteSubmissionTest {
     governance.access(owner, source, restricted, users, repository.metadata(source).version());
   }
 
+  void bindWritingSource(long note, long document) {
+    var material = repository.metadata(document);
+    jdbc.update(
+        "INSERT INTO note_writing_source(note_id,library_id,document_id,document_version)"
+            + " VALUES (?,?,?,?)",
+        note,
+        material.libraryId(),
+        document,
+        material.version());
+  }
+
   void assertHiddenEverywhere(long id) {
     assertEquals(404, failure(() -> content.read(reader, id)));
     assertEquals(404, failure(() -> revisions.list(reader, id)));
@@ -489,6 +500,69 @@ class NoteSubmissionTest {
     assertTrue(submissions.origin(reader, id).sourceBound());
     content.revoke(owner, sourceLibrary, uid(reader));
     assertHiddenEverywhere(id);
+  }
+
+  @Test
+  void writingSubmissionAndRevisionsRemainProtectedAfterPrivateNoteDeletion() {
+    long note = notes.create(contributor, "写作来源笔记", "派生稀有秘密");
+    bindWritingSource(note, source);
+    assertTrue(notes.get(contributor, note).writingBound());
+    assertTrue(
+        submissions.targets(contributor, note, 0).stream()
+            .anyMatch(target -> target.id() == targetLibrary && target.canSubmit()));
+
+    content.member(owner, targetLibrary, uid(admin), "REVIEWER", true);
+    var pending = submissions.submit(contributor, note, 0, targetLibrary);
+    long id = pending.documentId();
+    assertEquals("PENDING", pending.status());
+    assertEquals(403, failure(() -> content.transition(contributor, id, 1, "approve")));
+    assertEquals(404, failure(() -> content.transition(admin, id, 1, "approve")));
+    content.transition(owner, id, 1, "approve");
+    assertEquals(id, submissions.submit(contributor, note, 0, targetLibrary).documentId());
+    var marker = submissions.origin(reader, id);
+    assertTrue(marker.sourceBound());
+    assertTrue(marker.writingBound());
+    assertNull(marker.engine());
+    assertTrue(marker.evidence().isEmpty());
+
+    long revision = revisions.create(contributor, id, 2, "改写.md", bytes("派生稀有秘密经过编辑"), "修订");
+    revisions.transition(contributor, id, revision, 0, "submit");
+    revisions.transition(owner, id, revision, 1, "approve");
+    organization.deleteNote(contributor, note, 0);
+    assertTrue(submissions.origin(reader, id).writingBound());
+    content.revoke(owner, sourceLibrary, uid(reader));
+    assertHiddenEverywhere(id);
+    content.member(owner, sourceLibrary, uid(reader), "READER", true);
+    assertEquals(id, content.read(reader, id).id());
+  }
+
+  @Test
+  void writingSubmissionFlattensAndDeduplicatesDirectAndInheritedVersions() {
+    long first = publish(derived(), 1);
+    long note = notes.create(contributor, "写作整合笔记", "派生稀有秘密");
+    bindWritingSource(note, first);
+    bindWritingSource(note, source);
+    long second = publish(note, 0);
+    assertEquals(
+        List.of(source, first).stream().sorted().toList(),
+        jdbc.queryForList(
+            "SELECT source_document_id FROM document_provenance_source WHERE document_id=?"
+                + " AND dependency_kind='REQUIRED' ORDER BY source_document_id",
+            Long.class,
+            second));
+    assertEquals(
+        2L,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM document_provenance_library WHERE document_id=?",
+            Long.class,
+            second));
+    assertEquals(second, submissions.submit(contributor, note, 0, targetLibrary).documentId());
+    assertEquals(second, content.read(reader, second).id());
+    content.revoke(owner, sourceLibrary, uid(reader));
+    assertHiddenEverywhere(second);
+    metadata.saveMetadata(owner, source, "来源变更", "", "", repository.metadata(source).version());
+    assertEquals(404, failure(() -> content.read(contributor, second)));
+    assertEquals(404, failure(() -> submissions.submit(contributor, note, 0, targetLibrary)));
   }
 
   @Test

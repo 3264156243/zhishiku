@@ -96,6 +96,27 @@ public class Round145EvidenceFixture {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rows);
   }
 
+  @GetMapping("/api/admin/round147/submission-sources/{id}")
+  public ResponseEntity<Map<String, Object>> submissionSources(
+      Principal actor, @PathVariable long id) throws Exception {
+    guard(actor);
+    var libraries =
+        jdbc.queryForList(
+            "SELECT source_library_id FROM document_provenance_library"
+                + " WHERE document_id=? ORDER BY source_library_id",
+            Long.class,
+            id);
+    var sources =
+        jdbc.queryForList(
+            "SELECT source_document_id,source_library_id,source_version,dependency_kind"
+                + " FROM document_provenance_source WHERE document_id=?"
+                + " ORDER BY source_library_id,source_document_id,source_version,dependency_kind",
+            id);
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(Map.of("libraries", libraries, "sources", sources));
+  }
+
   private void guard(Principal actor) throws Exception {
     try (var connection = jdbc.getDataSource().getConnection()) {
       String database = connection.getMetaData().getURL().split(";", 2)[0];

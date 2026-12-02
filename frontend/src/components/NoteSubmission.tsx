@@ -27,6 +27,7 @@ type Submission = {
 type Origin = {
   noteVersion: number;
   sourceBound: boolean;
+  writingBound?: boolean;
   engine: string | null;
   generatedAt: string | null;
   evidence: {
@@ -224,9 +225,12 @@ export function DocumentNoteOrigin({
   if (!origin.data) return expected ? <Empty description="当前没有可用的入库来源" /> : null;
   const value = origin.data;
   const kind = value.engine === "mock-v1" ? "模拟回答" : "AI 生成";
+  const title = value.writingBound
+    ? "AI 写作笔记入库"
+    : value.sourceBound ? `问答笔记入库 · ${kind}` : "个人笔记入库";
   return (
     <section className="document-note-origin" aria-label="笔记入库来源">
-      <strong>{value.sourceBound ? `问答笔记入库 · ${kind}` : "个人笔记入库"}</strong>
+      <strong>{title}</strong>
       <p className="muted">送审自笔记 V{value.noteVersion}{value.engine && ` · ${value.engine}`}</p>
       {value.generatedAt && <p className="muted">生成于 <time dateTime={value.generatedAt}>{new Date(value.generatedAt).toLocaleString("zh-CN")}</time></p>}
       {value.sourceBound && <p className="muted">查看和发布都须满足原资料的权限、有效期及引用版本约束。</p>}
