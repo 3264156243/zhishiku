@@ -1,0 +1,31 @@
+**/node_modules/
+**/dist/
+**/target/
+.local/
+**/.env
+**/.env.local
+**/application-local.yml
+**/__pycache__/
+**/.venv/
+*.log
+test-results/
+**/*.tsbuildinfo
+
+# Local configuration, credentials and persistent data
+**/.env.*
+!**/.env.example
+!**/.env.sample
+**/application-local.yaml
+**/application-local.properties
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+deploy/pilot/private/
+deploy/pilot/data/
+deploy/pilot/backups/
+deploy/pilot/releases/
+**/.pytest_cache/
+
+# Runtime evidence may contain account details or business document content.
+docs/evidence/

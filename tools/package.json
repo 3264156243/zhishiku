@@ -1,0 +1,1 @@
+{"name":"zhixu-verification","private":true,"devDependencies":{"playwright":"1.56.1"},"scripts":{"e2e":"node e2e.cjs"}}

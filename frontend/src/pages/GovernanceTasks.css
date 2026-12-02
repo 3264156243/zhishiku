@@ -1,0 +1,20 @@
+.governance-tasks { min-width: 0; }
+.governance-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 20px 0 16px; flex-wrap: wrap; }
+.governance-toolbar .ant-select { min-width: 130px; }
+.governance-document { min-width: 180px; max-width: 300px; }
+.governance-document .ant-btn-link { padding-inline: 0; height: auto; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.governance-document .muted { margin-top: 4px; overflow-wrap: anywhere; }
+.governance-tasks time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.governance-footnote { margin: 16px 0 0; font-size: 13px; max-width: 72ch; }
+.reminder-policy-section { border-top: 1px solid var(--border); margin-top: 32px; padding-top: 24px; }
+.reminder-policy-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.reminder-policy-heading h2 { margin: 0; font-size: 18px; }
+.reminder-policy-section > .muted { max-width: 72ch; font-size: 13px; line-height: 1.7; }
+.reminder-policy-form { display: grid; grid-template-columns: 112px minmax(0, 360px); gap: 18px 20px; align-items: center; margin: 24px 0; }
+.reminder-policy-form .ant-input-number-group-wrapper { max-width: 200px; }
+.reminder-policy-switch-label { margin-left: 12px; font-size: 13px; }
+.reminder-policy-actions { margin-top: 16px; }
+.reminder-policy-note { margin-top: 20px; }
+.reminder-policy-dialog-body { border-top: 0; margin-top: 0; padding-top: 0; }
+@media (max-width: 600px) { .governance-toolbar { align-items: flex-start; gap: 10px; } }
+@media (max-width: 600px) { .reminder-policy-form { grid-template-columns: minmax(0, 1fr); gap: 8px; } .reminder-policy-form label:not(:first-child) { margin-top: 12px; } }

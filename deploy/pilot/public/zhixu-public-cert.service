@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh Zhixu public gateway certificate after renewal
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/zhixu-pilot/public/reload-certificate.sh

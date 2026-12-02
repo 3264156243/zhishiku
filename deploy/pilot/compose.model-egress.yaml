@@ -1,0 +1,10 @@
+# Install as compose.override.yaml only when managed model configuration is enabled.
+services:
+  api:
+    networks:
+      private: {}
+      answer_egress: {}
+
+networks:
+  answer_egress:
+    driver: bridge

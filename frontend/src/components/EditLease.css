@@ -1,0 +1,5 @@
+.edit-lease { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding-block:14px; margin-block:14px; border-block:1px solid var(--border); color:var(--text); }
+.edit-lease-summary { flex:1; min-width:220px; display:grid; gap:5px; overflow-wrap:anywhere; }
+.edit-lease-summary .muted { font-size:12px; line-height:1.65; }
+.edit-lease > .ant-alert { width:100%; }
+@media(max-width:600px) { .edit-lease-summary { min-width:0; flex-basis:100%; } .edit-lease .ant-space { max-width:100%; } }

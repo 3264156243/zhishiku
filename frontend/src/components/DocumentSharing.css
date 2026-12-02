@@ -1,0 +1,58 @@
+.share-settings,
+.share-created {
+  display: grid;
+  gap: 12px;
+}
+.share-settings p {
+  margin: 0;
+}
+.share-created {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.share-created [role="status"]:empty {
+  display: none;
+}
+.share-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+}
+.share-list li,
+.shared-document-header,
+.shared-document-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.share-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.shared-document {
+  max-width: 960px;
+  padding: clamp(16px, 4vw, 36px);
+  margin: 0 auto;
+}
+.shared-document-header {
+  margin-bottom: 20px;
+}
+.shared-document-body {
+  border-radius: 12px;
+  padding: clamp(16px, 4vw, 32px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.shared-document-status {
+  margin-bottom: 16px;
+}
+.shared-document-text {
+  white-space: pre-wrap;
+  line-height: 1.75;
+}

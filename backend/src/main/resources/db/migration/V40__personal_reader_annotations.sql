@@ -1,0 +1,21 @@
+CREATE TABLE reader_annotation (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ document_id BIGINT NOT NULL,
+ user_id BIGINT NOT NULL,
+ content_revision BIGINT NOT NULL,
+ quote VARCHAR(1200) NOT NULL,
+ position_label VARCHAR(160) NOT NULL,
+ page_number INT NULL,
+ body VARCHAR(2000) NOT NULL,
+ color VARCHAR(12) NOT NULL,
+ version BIGINT NOT NULL DEFAULT 0,
+ created_at TIMESTAMP(6) NOT NULL,
+ updated_at TIMESTAMP(6) NOT NULL,
+ FOREIGN KEY (document_id) REFERENCES knowledge_document(id) ON DELETE CASCADE,
+ FOREIGN KEY (user_id) REFERENCES app_user(id) ON DELETE CASCADE,
+ CHECK (content_revision > 0),
+ CHECK (page_number IS NULL OR page_number > 0),
+ CHECK (version >= 0),
+ CHECK (color IN ('YELLOW','GREEN','BLUE','PINK')),
+ INDEX ix_reader_annotation_page (document_id,user_id,id)
+);

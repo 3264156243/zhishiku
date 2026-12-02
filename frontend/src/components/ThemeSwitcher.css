@@ -1,0 +1,4 @@
+.theme-switcher.ant-btn { flex-shrink:0; width:36px; height:36px; color:var(--text-muted); border-radius:8px; }
+.theme-switcher.ant-btn:hover,.theme-switcher.ant-btn[aria-expanded="true"] { color:var(--text); background:var(--surface-hover); }
+.theme-switcher.ant-btn:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+@media(pointer:coarse) { .theme-switcher.ant-btn { width:44px; height:44px; } }

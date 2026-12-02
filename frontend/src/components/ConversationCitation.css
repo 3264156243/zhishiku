@@ -1,0 +1,25 @@
+.citation-reader {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.citation-reader h2 {
+  margin: 0;
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.citation-reader header p {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.citation-highlight {
+  background: var(--highlight);
+  color: var(--highlight-text);
+  border-radius: 2px;
+  scroll-margin-block: 32px;
+}
+.citation-highlight:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}

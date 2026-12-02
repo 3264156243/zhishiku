@@ -1,0 +1,71 @@
+.document-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.comment-thread { max-height: min(48dvh, 440px); overflow:auto; overscroll-behavior:contain; }
+.comment-toolbar { margin-bottom:8px; }
+.comment-toolbar h3 { font-size:14px; margin:0; }
+.comment-composer { padding-top:14px; border-top:1px solid var(--border); }
+.comment-composer .ant-form-item { margin-bottom:10px; }
+.comment-mentions { margin:0 0 12px; }
+.comment-mentions summary { cursor:pointer; color:var(--text-muted); font-size:12px; padding:4px 0; }
+.comment-mentions summary:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.comment-mentions[open] summary { margin-bottom:8px; }
+.comment-submit-row { display:flex; align-items:center; gap:10px; }
+.comment-readonly { margin:0; padding-top:12px; border-top:1px solid var(--border); }
+.comment-toolbar,
+.comment-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.comment-card {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.comment-card-highlight {
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-surface);
+}
+.comment-context {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--accent);
+}
+.comment-card header time {
+  margin-inline-start: auto;
+}
+.comment-card p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.comment-feedback {
+  margin-inline-start: 12px;
+}
+.document-comments form [role="alert"] {
+  margin-bottom: 12px;
+}
+@media(max-width:700px) { .comment-thread { max-height:38dvh; } .comment-card header time { width:100%; margin-inline-start:0; font-size:12px; } }
+.mention-inbox > * + * {
+  margin-top: 16px;
+}
+.mention-inbox ul {
+  list-style: none;
+  padding: 0;
+}
+.mention-inbox li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}

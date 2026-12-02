@@ -1,0 +1,203 @@
+.search-page {
+  max-width: 1120px;
+}
+.search-filter-trigger { margin-top: 12px; }
+.search-filter-footer { display: flex; justify-content: space-between; gap: 12px; }
+.search-filter-panel .search-filters { grid-template-columns: minmax(0, 1fr); }
+.search-filter-panel .search-date-filters { display: grid; gap: 12px; }
+.search-filter-panel input[type="date"] { width: 100%; }
+.personal-search { margin: 10px 0 18px; }
+.search-disclosure { margin-top: 14px; }
+.search-disclosure.ant-collapse, .personal-search .ant-collapse { background: var(--surface); border-color: var(--border); }
+.search-disclosure .ant-collapse-content, .personal-search .ant-collapse-content { background: var(--surface); border-color: var(--border); }
+.search-disclosure-label { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 500; }
+.search-filter-count { min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--accent-surface); color: var(--accent); font-size: 12px; text-align: center; }
+.search-active-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.search-active-filters .ant-tag { max-width: 100%; display: inline-flex; align-items: center; gap: 5px; margin: 0; white-space: normal; overflow-wrap: anywhere; }
+.search-active-filters .ant-tag .anticon { flex-shrink: 0; }
+.personal-search-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+.personal-search-heading p { margin: 0; font-size: 13px; }
+.personal-search .ant-list-item { gap: 12px; }
+.personal-search .ant-list-item > div { min-width: 0; }
+.personal-search-link.ant-btn { white-space: normal; height: auto; text-align: left; padding-left: 0; overflow-wrap: anywhere; }
+.search-suggestions .ant-btn { white-space: normal; height: auto; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+.search-favorite-action { float: right; margin: 0 0 8px 12px; }
+.search-controls {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+.search-method-control { margin: 12px 0 0; gap: 8px; }
+.search-method-control .ant-segmented { max-width: 100%; }
+.search-retrieval-info { max-width: min(380px, calc(100vw - 56px)); overflow-wrap: anywhere; }
+.search-retrieval-info p { margin: 6px 0; }
+.search-method-caption {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.search-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+  max-width: 900px;
+}
+.search-filters .ant-select {
+  min-width: 0;
+  width: 100%;
+}
+.search-result-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 25px 0 10px;
+  font-size: 13px;
+}
+.search-result-list {
+  border-top: 1px solid var(--border);
+}
+.search-result-list .ant-list-item {
+  padding: 8px 0;
+}
+.search-result {
+  min-width: 0;
+  width: 100%;
+  display: grid;
+  grid-template-rows: 32px 22px;
+  align-content: center;
+}
+.search-result-main {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+  align-items: center;
+}
+.search-result .document-link {
+  font-size: 17px;
+  font-weight: 600;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 0 4px;
+  margin: 0;
+  text-align: start;
+}
+.search-result-title,
+.search-result-location {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-result .document-link > span:not(.ant-btn-icon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.search-result-title { display: block; }
+.search-result-main .search-favorite-action {
+  position: static;
+  flex: none;
+  margin-inline-start: auto;
+}
+.search-result-match {
+  flex: none;
+  color: var(--accent);
+  background: var(--accent-surface);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.search-result-location {
+  flex: 0 1 auto;
+}
+.search-match-preview { width: min(380px, calc(100vw - 56px)); color: var(--text); }
+.search-match-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.search-match-preview p { margin: 12px 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.search-match-preview mark { background: var(--highlight); color: var(--highlight-text); border-radius: 2px; }
+.search-result-match.ant-btn { height: 24px; padding: 2px 6px; font-size: 12px; }
+.search-loading {
+  padding: 55px 0;
+  text-align: center;
+  color: var(--text-muted);
+}
+.search-loading p {
+  margin: 16px 0 0;
+  font-size: 13px;
+}
+.search-pagination {
+  margin: 24px 0;
+}
+@media (max-width: 600px) {
+  .search-filters {
+    grid-template-columns: 1fr;
+  }
+  .search-controls {
+    gap: 12px;
+  }
+  .search-result-heading {
+    flex-wrap: wrap;
+  }
+  .search-result .document-link {
+    font-size: 15px;
+  }
+  .search-pagination .ant-pagination-options {
+    margin-left: 0;
+  }
+}
+
+.search-page mark {
+  background: var(--highlight);
+  color: var(--highlight-text);
+  padding: 0 1px;
+  border-radius: 2px;
+}
+
+.search-extra-filters {
+  margin-top: 12px;
+}
+.search-date-filters {
+  display: flex;
+  align-items: end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.search-date-filters label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.search-date-filters input {
+  min-width: 150px;
+  max-width: 100%;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+}
+.search-date-filters .ant-checkbox-wrapper {
+  padding-bottom: 5px;
+}
+.search-result-metadata {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+@media (max-width: 600px) {
+  .search-date-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+  .search-date-filters .ant-checkbox-wrapper {
+    grid-column: 1 / -1;
+  }
+  .search-date-filters input {
+    min-width: 0;
+    width: 100%;
+  }
+}

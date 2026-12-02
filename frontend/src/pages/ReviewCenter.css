@@ -1,0 +1,27 @@
+.review-center {
+  display: grid;
+  gap: 14px;
+}
+.review-entry {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+.review-entry > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-entry p {
+  margin: 5px 0 0;
+}
+.review-guidance {
+  margin-block: 12px;
+}
+.review-reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .review-entry { flex-direction: column; }
+}

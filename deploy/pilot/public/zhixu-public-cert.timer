@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a renewed certificate for the Zhixu public gateway
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=30min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

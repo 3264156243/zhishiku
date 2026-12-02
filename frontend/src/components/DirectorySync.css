@@ -1,0 +1,67 @@
+.directory-sync-panel {
+  display: grid;
+  gap: 18px;
+}
+
+.directory-sync-panel:focus {
+  outline: none;
+}
+
+.directory-sync-panel h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.directory-sync-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.directory-sync-toolbar h2,
+.directory-sync-detail p:last-child {
+  margin: 0;
+}
+
+.directory-sync-toolbar strong {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.directory-sync-section {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.directory-sync-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  column-gap: 12px;
+}
+
+.directory-sync-fields .ant-input-number {
+  width: 100%;
+}
+
+.directory-sync-stage,
+.directory-sync-stage label {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.directory-sync-stage label input {
+  max-width: 100%;
+}
+
+.directory-sync-actions {
+  margin-top: 12px;
+}
+
+.directory-sync-file,
+.directory-sync-detail p {
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,2 @@
+ALTER TABLE model_call ADD COLUMN call_stage VARCHAR(16) NOT NULL DEFAULT 'GENERATION';
+ALTER TABLE model_call ADD CONSTRAINT chk_model_call_stage CHECK (call_stage IN ('GENERATION','QUERY_REWRITE'));

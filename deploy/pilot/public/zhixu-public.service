@@ -1,0 +1,23 @@
+[Unit]
+Description=Zhixu pilot public HTTPS gateway
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/nginx -e stderr -t -c /opt/zhixu-pilot/public/nginx.conf
+ExecStart=/usr/bin/nginx -e stderr -c /opt/zhixu-pilot/public/nginx.conf -g "daemon off;"
+ExecReload=/usr/bin/nginx -e stderr -t -c /opt/zhixu-pilot/public/nginx.conf
+ExecReload=/bin/kill -HUP $MAINPID
+RuntimeDirectory=zhixu-public
+CacheDirectory=zhixu-public
+Restart=on-failure
+MemoryMax=64M
+TasksMax=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

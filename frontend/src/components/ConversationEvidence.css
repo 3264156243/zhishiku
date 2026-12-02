@@ -1,0 +1,26 @@
+.conversation-evidence-status {
+  display: grid;
+  gap: 10px;
+  margin: 20px 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.conversation-evidence-status h4 {
+  font-size: 16px;
+  margin: 0;
+  color: var(--accent);
+}
+.conversation-evidence-status p {
+  margin: 0;
+}
+.conversation-evidence-status .evidence-limitation {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.conversation-evidence-status.evidence-warning h4 {
+  color: var(--warning-text);
+}
+.conversation-evidence-status > .ant-tag {
+  justify-self: start;
+}

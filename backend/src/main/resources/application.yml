@@ -1,0 +1,63 @@
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: strict
+        secure: ${COOKIE_SECURE:false}
+spring:
+  application:
+    name: zhixu-knowledge
+  config:
+    import: optional:file:../.local/application.properties
+  datasource:
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/zhixu_dev?characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
+    username: ${DB_USER:zhixu_app}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  flyway:
+    locations: classpath:db/migration,classpath:db/vendor/{vendor}
+    enabled: true
+    user: ${DB_MIGRATION_USER:zhixu_migrate}
+    password: ${DB_MIGRATION_PASSWORD:}
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 101MB
+  jackson:
+    time-zone: UTC
+  sql:
+    init:
+      mode: never
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+knowledge:
+  answer:
+    query-rewrite-enabled: ${ANSWER_QUERY_REWRITE_ENABLED:false}
+  embedding:
+    test-library-id: ${EMBEDDING_TEST_LIBRARY_ID:0}
+    test-library-ids: ${EMBEDDING_TEST_LIBRARY_IDS:}
+    api-key: ${EMBEDDING_API_KEY:}
+    chunk-max-code-points: ${EMBEDDING_CHUNK_MAX_CODE_POINTS:240}
+  bootstrap:
+    username: ${BOOTSTRAP_USERNAME:admin}
+    password: ${BOOTSTRAP_PASSWORD:}
+  login:
+    attempts-per-minute: 15
+  download:
+    max-concurrent: ${DOWNLOAD_MAX_CONCURRENT:2}
+    max-per-account: ${DOWNLOAD_MAX_PER_ACCOUNT:1}
+    retry-after-seconds: ${DOWNLOAD_RETRY_AFTER_SECONDS:2}
+    max-duration-seconds: ${DOWNLOAD_MAX_DURATION_SECONDS:120}

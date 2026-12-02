@@ -1,0 +1,12 @@
+.note-group-form { display: grid; gap: 12px; margin: 24px 0; }
+.note-filters { display: grid; gap: 10px; margin-bottom: 14px; }
+.note-filing { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.note-filing label { display: grid; gap: 6px; flex: 1 1 160px; min-width: 0; font-size: 13px; }
+.note-filing .ant-select { width: 100%; min-width: 0; }
+.note-sources { padding: 20px 24px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.note-sources h3 { font-size: 16px; margin: 0 0 12px; }
+.note-sources p { line-height: 1.8; max-width: 72ch; white-space: pre-wrap; }
+.note-sources span { font-size: 13px; }
+.note-sources .ant-btn-link { height: auto; white-space: normal; text-align: left; padding-left: 0; }
+.note-access-message { padding: 20px; }
+@media (max-width: 760px) { .notes-layout .notes-list { max-height: 360px; } .note-filing { padding: 14px; } .note-sources { padding: 16px; } .note-toolbar { flex-wrap: wrap; gap: 12px; } }

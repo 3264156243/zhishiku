@@ -1,0 +1,22 @@
+.note-submission-form {
+  display: grid;
+  gap: 12px;
+  margin: 24px 0;
+}
+.note-submission-form .ant-select {
+  width: 100%;
+}
+.document-note-origin {
+  margin: 20px 0;
+  overflow-wrap: anywhere;
+}
+.document-note-origin .ant-btn-link {
+  height: auto;
+  padding-left: 0;
+  white-space: normal;
+  text-align: left;
+}
+.document-note-origin p {
+  white-space: pre-wrap;
+  line-height: 1.8;
+}

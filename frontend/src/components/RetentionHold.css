@@ -1,0 +1,6 @@
+.retention-hold-panel .hold-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+.retention-hold-panel label { display:block; margin-block:20px 8px; }
+.retention-hold-panel .hold-reason-input { margin-bottom:30px; }
+.retention-hold-panel .ant-table-cell { overflow-wrap:anywhere; }
+.retention-hold-panel .ant-typography { margin-bottom:0; }
+.hold-history-paging { margin-top:16px; }

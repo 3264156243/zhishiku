@@ -1,0 +1,10 @@
+.access-requests-page { min-width:0; }
+.access-requests-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:16px; }
+.access-requests-heading p { margin:0; max-width:70ch; }
+.access-request-filters { margin-bottom:16px; }
+.access-request-filters .ant-select { min-width:180px; }
+.access-request-pagination { margin-top:16px; }
+.access-request-target { margin-top:12px; color:var(--accent); overflow-wrap:anywhere; }
+.access-requests-page .ant-table-cell { overflow-wrap:anywhere; }
+.access-request-focused > .ant-table-cell { background:var(--accent-surface); }
+@media(max-width:600px) { .access-requests-heading { align-items:flex-start; flex-direction:column; } .access-request-filters { display:flex; } .access-request-filters .ant-select { min-width:0; width:100%; } }

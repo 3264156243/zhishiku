@@ -1,0 +1,21 @@
+{
+  "date": "2026-11-14",
+  "inputs": [
+    {
+      "path": "D:\\Documents\\xwechat_files\\wxid_g0tmh9cjpb9a22_eb57\\msg\\file\\2026-11\\需求清单_整合版_原样.xlsx",
+      "sha256": "d282b84434283f3d2ccbad7752a17c8ebeef91c99fca2ae7efbc5c56040519e2"
+    },
+    {
+      "path": "D:\\wenjian\\gwz\\需求用例\\main\\codex\\需求分析.md",
+      "sha256": "4ea6f4ea1cd94b19c18af5d1d4f0e50ee0f4c2b64b32b9916eeac704f154f996"
+    },
+    {
+      "path": "D:\\wenjian\\gwz\\需求用例\\main\\codex\\测试用例.csv",
+      "sha256": "682cd1eaa1ec8a3f82b2779dacc79d94ef961fc6b139a0d75e2ad9beace5217f"
+    }
+  ],
+  "requirements": 130,
+  "originalCases": 300,
+  "addedCases": 90,
+  "totalCases": 390
+}

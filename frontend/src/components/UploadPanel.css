@@ -1,0 +1,5 @@
+.upload-drawer .ant-list-item { flex-wrap: wrap; gap: 10px; }
+.upload-drawer .ant-list-item-meta { min-width: 0; }
+.upload-drawer .ant-list-item-meta-title { overflow-wrap: anywhere; }
+.upload-drawer .ant-list-item-meta-title .ant-space { flex-wrap: wrap; }
+.upload-drawer .ant-list-item-action { margin-inline-start: auto; }

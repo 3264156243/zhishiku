@@ -1,0 +1,27 @@
+.reader-floating-panel {
+  position: fixed;
+  z-index: 900;
+  inset: 76px var(--reader-panel-right, 84px) auto auto;
+  width: min(var(--reader-panel-width, 460px), calc(100vw - 112px));
+  max-height: calc(100dvh - 100px);
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: 0 12px 38px #00000029;
+  overflow: hidden;
+}
+.reader-floating-panel:focus { outline: none; }
+.reader-floating-panel[hidden] { display:none; }
+.reader-floating-panel:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.reader-floating-panel-header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-bottom:1px solid var(--border); flex-shrink:0; }
+.reader-floating-panel-header h2 { margin:0; font-size:16px; line-height:1.4; font-weight:600; }
+.reader-floating-panel-actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
+.reader-floating-panel-body { padding:16px; overflow:auto; overscroll-behavior:contain; min-height:0; overflow-wrap:anywhere; }
+.reader-floating-panel-footer { padding:12px 16px; border-top:1px solid var(--border); flex-shrink:0; }
+.reader-floating-panel .ant-form-item { margin-bottom:14px; }
+@media (max-width:700px) {
+  .reader-floating-panel { inset:76px 12px auto; width:auto; max-height:calc(100dvh - 92px); }
+  .reader-floating-panel-body { padding:14px; }
+}
