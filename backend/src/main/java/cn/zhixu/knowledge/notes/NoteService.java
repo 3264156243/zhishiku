@@ -18,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class NoteService {
+  public static final int MAX_CONTENT_LENGTH = 100_000;
+
   public record Note(
       long id,
       String title,
@@ -168,6 +170,11 @@ public class NoteService {
     if (rows.isEmpty()) throw ApiException.hidden();
     origins.user(actor);
     return visible(rows.getFirst(), origin);
+  }
+
+  Note lockForWriting(String actor, long id) {
+    requireOwned(actor, id, true);
+    return get(actor, id);
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = IOException.class)

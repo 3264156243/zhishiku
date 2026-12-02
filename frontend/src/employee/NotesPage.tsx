@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, FolderOpen, History, NotebookPen, Paperclip, Plus, Save, Send } from 'lucide-react'
+import { ArrowLeft, ArrowRight, FolderOpen, History, NotebookPen, Paperclip, Plus, Save, Send, Sparkles } from 'lucide-react'
 import { aborted, client, denied, problem } from './data/api'
 import { ApiError } from './data/protocol'
 import type { Note } from './data/types'
@@ -11,6 +11,8 @@ import type { NoteCitation } from './NoteSources'
 import { NoteFiling, NoteFilters, useNoteFilters } from './NoteOrganization'
 import { NoteExport } from './NoteExport'
 import { NoteAttachmentManager } from './NoteAttachments'
+import { NoteWriting, savedNoteSelection } from './NoteWriting'
+import type { SavedNoteSelection } from './NoteWriting'
 import { clearNoteDraft, readNoteDraft, writeNoteDraft } from './noteDrafts'
 
 export const notesKey = ['notes'] as const
@@ -118,6 +120,8 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   const [pendingRestore, setPendingRestore] = useState<RestoreAttempt>()
   const [filingOpen, setFilingOpen] = useState(false)
   const [attachmentsOpen, setAttachmentsOpen] = useState(false)
+  const [writing, setWriting] = useState<SavedNoteSelection>()
+  const [writingStatus, setWritingStatus] = useState('')
   const [composing, setComposing] = useState(false)
   const [error, setError] = useState('')
   const [conflicted, setConflicted] = useState(false)
@@ -131,6 +135,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   const [submissionError, setSubmissionError] = useState('')
   const [sentVersion, setSentVersion] = useState<number>()
   const submissionRecords = useRef<HTMLButtonElement>(null)
+  const contentInput = useRef<HTMLTextAreaElement>(null)
   const submissionCheck = useRef<AbortController>(null)
   const lifetime = useRef<AbortController>(null)
   const busy = useRef(false)
@@ -147,6 +152,12 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
       setAttachmentsOpen(false)
     }
   }, [canShow, offline])
+  useEffect(() => {
+    if (!canShow) {
+      setWriting(undefined)
+      setWritingStatus('')
+    }
+  }, [canShow])
   const changesPending = dirty || composing || saving || restoring || pendingRestore != null || recovery != null
   const previewText = useDeferredValue(draft.content)
   const preview = useMemo(() => previewText
@@ -240,14 +251,14 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   }
 
   useEffect(() => {
-    if (!canShow || busy.current || composing || recovery || pendingRestore || initial.version <= base.version) return
+    if (!canShow || busy.current || composing || recovery || pendingRestore || writing || initial.version <= base.version) return
     if (!dirty || !differs(latest.current, initial)) {
       synchronize(initial)
     } else {
       setConflicted(true)
       setServer(current => !current || current.version < initial.version ? initial : current)
     }
-  }, [base.version, canShow, composing, dirty, initial, pendingRestore, recovery, saving, restoring])
+  }, [base.version, canShow, composing, dirty, initial, pendingRestore, recovery, saving, restoring, writing])
 
   function chooseRecovery(keep: boolean) {
     if (!canShow || !recovery) return
@@ -365,10 +376,10 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
 
   useEffect(() => {
     if (!canShow || offline || recovery || pendingRestore || !dirty || initial.version > base.version ||
-      saving || restoring || composing || conflicted || error || preparing) return
+      saving || restoring || composing || conflicted || error || preparing || writing) return
     const timer = setTimeout(() => void save(), 950)
     return () => clearTimeout(timer)
-  }, [draft, base, initial.version, dirty, saving, restoring, composing, conflicted, error, preparing, canShow, offline, recovery, pendingRestore])
+  }, [draft, base, initial.version, dirty, saving, restoring, composing, conflicted, error, preparing, canShow, offline, recovery, pendingRestore, writing])
 
   async function restore(version: number, retry?: RestoreAttempt) {
     if (!canShow || offline || recovery || busy.current || composition.current || conflicted || pendingRestore && !retry) return
@@ -403,7 +414,42 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
 
   const editorBlocked = restoring || pendingRestore != null || preparing || recovery != null
   const exportEnabled = canShow && !offline && !saving && !editorBlocked && !dirty && !composing && !conflicted
+  const writingEnabled = exportEnabled && !submission && initial.version <= base.version
   const refreshNote = () => { void cache.invalidateQueries({ queryKey: noteKey(id) }) }
+
+  function startWriting() {
+    if (!writingEnabled || busy.current || composition.current || differs(latest.current, base) || !contentInput.current) return
+    try {
+      setWriting(savedNoteSelection(base, contentInput.current))
+      setWritingStatus('')
+    } catch (failure) {
+      setWritingStatus(problem(failure))
+      contentInput.current.focus()
+    }
+  }
+
+  function savedWriting(saved: Note, appliedVersion: number) {
+    setWriting(undefined)
+    const observed = cache.getQueryData<Note>(noteKey(id))
+    if (saved.restricted || observed?.restricted) {
+      if (saved.restricted) cache.setQueryData(noteKey(id), saved)
+      return
+    }
+    const current = observed && observed.version > saved.version ? observed : saved
+    if (composition.current || differs(latest.current, base) && differs(latest.current, current)) {
+      cache.setQueryData(noteKey(id), current)
+      setConflicted(true)
+      setServer(current)
+      setWritingStatus('替换已保存。请核对当前草稿与服务器版本。')
+      return
+    }
+    synchronize(current)
+    const unchanged = writing?.version === appliedVersion
+    setWritingStatus(unchanged
+      ? current.version > appliedVersion ? '建议与原选区相同，已加载服务器最新版本。' : '建议与原选区相同，已保留原文。'
+      : current.version > appliedVersion ? '替换已保存，已加载服务器最新版本。' : '已替换选区并保存。')
+  }
+
   const savedAt = base.updatedAt && Number.isFinite(Date.parse(base.updatedAt)) ? base.updatedAt : undefined
   return <section className="note-editor" aria-label="笔记编辑器" hidden={!canShow}>
     <h3>{base.title}</h3>
@@ -452,9 +498,19 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
     <label>笔记标题<input value={draft.title} maxLength={200} disabled={editorBlocked}
       onCompositionStart={() => compositionChange(true)} onCompositionEnd={() => compositionChange(false)}
       onChange={event => { replaceDraft({ ...latest.current, title: event.target.value }); setError('') }} /></label>
-    <label>正文（Markdown）<textarea value={draft.content} rows={9} maxLength={100000} disabled={editorBlocked}
+    <label>正文（Markdown）<textarea ref={contentInput} value={draft.content} rows={9} maxLength={100000} disabled={editorBlocked}
       onCompositionStart={() => compositionChange(true)} onCompositionEnd={() => compositionChange(false)}
-      onChange={event => { replaceDraft({ ...latest.current, content: event.target.value }); setError('') }} /></label>
+      onChange={event => { replaceDraft({ ...latest.current, content: event.target.value }); setError(''); setWritingStatus('') }} /></label>
+    {manual && <div className="note-writing-entry">
+      <button type="button" className="back-link" disabled={!writingEnabled}
+        title={!writingEnabled ? '请先保存笔记并核对当前版本' : undefined}
+        onClick={startWriting}><Sparkles size={16} aria-hidden />AI 写作</button>
+      {writingStatus && <p className="updated note-writing-status" role="status">{writingStatus}</p>}
+    </div>}
+    {writing && canShow && <NoteWriting noteId={id} selection={writing}
+      current={writingEnabled && base.version === writing.version}
+      clean={exportEnabled} onClose={() => setWriting(undefined)} onRefresh={refreshNote}
+      onApplied={savedWriting} />}
     {conflicted && <div className="note-conflict" role="region" aria-label="版本冲突">
       <h3>服务器已有新版本</h3>
       <p>上方保留了你的草稿。可先整理正文，再决定提交到服务器版本或采用服务器内容。</p>

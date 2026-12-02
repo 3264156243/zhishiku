@@ -3,9 +3,11 @@ package cn.zhixu.knowledge.web;
 import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.notes.NoteWritingSelection;
 import cn.zhixu.knowledge.notes.NoteWritingSelection.Operation;
+import cn.zhixu.knowledge.notes.NoteWritingService;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.security.Principal;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -15,21 +17,74 @@ import org.springframework.web.bind.annotation.*;
 public class NoteWritingController {
   private static final Set<String> FIELDS =
       Set.of("version", "startUtf16", "endUtf16", "operation", "targetLanguage");
-  private final NoteWritingSelection selection;
+  private static final Set<String> GENERATION_FIELDS =
+      Set.of("version", "startUtf16", "endUtf16", "operation", "targetLanguage", "requestId");
 
-  public NoteWritingController(NoteWritingSelection selection) {
+  private record Range(long version, int start, int end, Operation operation, String language) {}
+
+  private final NoteWritingSelection selection;
+  private final NoteWritingService writing;
+
+  public NoteWritingController(NoteWritingSelection selection, NoteWritingService writing) {
     this.selection = selection;
+    this.writing = writing;
+  }
+
+  @GetMapping("/availability")
+  public ResponseEntity<NoteWritingService.Availability> availability(
+      Principal actor, @PathVariable long id) {
+    return privateResponse(writing.availability(actor.getName(), id));
   }
 
   @PostMapping("/preflight")
   public ResponseEntity<NoteWritingSelection.Validated> preflight(
       Principal actor, @PathVariable long id, @RequestBody JsonNode request) {
+    var range = readRange(request, FIELDS);
+    return privateResponse(
+        selection.validate(
+            actor.getName(),
+            id,
+            range.version(),
+            range.start(),
+            range.end(),
+            range.operation(),
+            range.language()));
+  }
+
+  @PostMapping("/generate")
+  public ResponseEntity<NoteWritingService.Suggestion> generate(
+      Principal actor, @PathVariable long id, @RequestBody JsonNode request) {
+    var range = readRange(request, GENERATION_FIELDS);
+    UUID key = uuid(request, "requestId");
+    return privateResponse(
+        writing.generate(
+            actor.getName(),
+            id,
+            range.version(),
+            range.start(),
+            range.end(),
+            range.operation(),
+            range.language(),
+            key));
+  }
+
+  @PostMapping("/apply")
+  public ResponseEntity<NoteWritingService.Application> apply(
+      Principal actor, @PathVariable long id, @RequestBody JsonNode request) {
+    if (!request.isObject() || request.size() != 1) throw new ApiException(400, "请提供唯一的写作建议标识");
+    return privateResponse(writing.apply(actor.getName(), id, uuid(request, "candidateId")));
+  }
+
+  private static <T> ResponseEntity<T> privateResponse(T result) {
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+  }
+
+  private static Range readRange(JsonNode request, Set<String> allowedFields) {
     if (!request.isObject()) throw invalid();
     var fields = request.fieldNames();
     while (fields.hasNext()) {
-      if (!FIELDS.contains(fields.next())) throw invalid();
+      if (!allowedFields.contains(fields.next())) throw invalid();
     }
-
     long version = number(request, "version", Long.MAX_VALUE);
     int start = (int) number(request, "startUtf16", Integer.MAX_VALUE);
     int end = (int) number(request, "endUtf16", Integer.MAX_VALUE);
@@ -44,9 +99,17 @@ public class NoteWritingController {
     var target = request.path("targetLanguage");
     if (!target.isMissingNode() && !target.isTextual()) throw invalid();
 
-    var result =
-        selection.validate(actor.getName(), id, version, start, end, operation, target.textValue());
-    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    return new Range(version, start, end, operation, target.textValue());
+  }
+
+  private static UUID uuid(JsonNode body, String field) {
+    var value = body.path(field);
+    if (!value.isTextual()
+        || !value
+            .textValue()
+            .matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+      throw new ApiException(400, "请提供格式正确的写作请求或建议标识");
+    return UUID.fromString(value.textValue());
   }
 
   private static long number(JsonNode body, String field, long limit) {

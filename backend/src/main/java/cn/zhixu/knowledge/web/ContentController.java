@@ -49,7 +49,7 @@ public class ContentController {
 
   public record Note(
       @NotBlank @Size(max = 200) String title,
-      @NotNull @Size(max = 100000) String content,
+      @NotNull @Size(max = NoteService.MAX_CONTENT_LENGTH) String content,
       @PositiveOrZero long version) {}
 
   public record NoteRestore(

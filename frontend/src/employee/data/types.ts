@@ -77,6 +77,15 @@ export interface NoteAttachments {
 
 export type NoteExportFormat = 'md' | 'zip'
 
+export type NoteWritingOperation = 'SUMMARIZE' | 'EXPAND' | 'REPHRASE' | 'TRANSLATE'
+export type NoteWritingLanguage = 'zh-CN' | 'en' | 'ja' | 'ko' | 'fr' | 'de' | 'es'
+export type NoteWritingRange = { version: number; startUtf16: number; endUtf16: number }
+export type NoteWritingRequest = NoteWritingRange & {
+  operation: NoteWritingOperation
+  targetLanguage?: NoteWritingLanguage
+}
+export type NoteWritingPreview = NoteWritingRange & { candidateId: string; result: string; expiresAt: string }
+
 export interface NoteOrigin {
   noteId: number
   conversationId: number

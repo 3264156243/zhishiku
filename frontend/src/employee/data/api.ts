@@ -2,7 +2,10 @@ import { previewPath } from '../../reading/OriginalPreview'
 import type { Preview } from '../../reading/OriginalPreview'
 import { ApiError, readGeneration, retrievalBody, scopeParams, searchParams } from './protocol'
 import type { GenerationEvent } from './protocol'
-import type { NoteAttachments, NoteExportFormat, NoteGroup, NoteGroupKind, NoteOrganization, NoteSearch } from './types'
+import type {
+  NoteAttachments, NoteExportFormat, NoteGroup, NoteGroupKind, NoteOrganization, NoteSearch,
+  NoteWritingPreview, NoteWritingRequest,
+} from './types'
 import type {
   AccessApplication, AccessTarget, Citation, Conversation, ConversationDetail, DocumentSummary, GenerationRecord, Library,
   CatalogFilter, CursorPage, Favorite, Folder, Note, NoteOrigin, NoteRevision, NoteSubmission, NoteSubmissionTarget, PersonalRequest, PersonalReview, SearchCapabilities,
@@ -238,6 +241,14 @@ export const client = {
   createNote: () => api<{ id: number }>('/notes', json('POST', { title: '未命名笔记', content: '', version: 0 })),
   saveNote: (id: number, note: Pick<Note, 'title' | 'content' | 'version'>, signal?: AbortSignal) =>
     api<Note>(`/notes/${id}`, { ...json('PUT', note), signal }),
+  noteWritingAvailability: (id: number, signal: AbortSignal) =>
+    api<{ available: boolean; reason?: string }>(`/notes/${id}/writing/availability`, { signal }),
+  preflightNoteWriting: (id: number, value: NoteWritingRequest, signal: AbortSignal) =>
+    api<NoteWritingRequest & { characters: number }>(`/notes/${id}/writing/preflight`, { ...json('POST', value), signal }),
+  generateNoteWriting: (id: number, value: NoteWritingRequest, requestId: string, signal: AbortSignal) =>
+    api<NoteWritingPreview>(`/notes/${id}/writing/generate`, { ...json('POST', { ...value, requestId }), signal }),
+  applyNoteWriting: (id: number, candidateId: string, signal: AbortSignal) =>
+    api<{ version: number }>(`/notes/${id}/writing/apply`, { ...json('POST', { candidateId }), signal }),
   noteHistory: (id: number, signal?: AbortSignal) => api<NoteRevision[]>(`/notes/${id}/history`, { signal }),
   noteRevision: (id: number, version: number, signal?: AbortSignal) => api<Note>(`/notes/${id}/history/${version}`, { signal }),
   restoreNote: (id: number, currentVersion: number, targetVersion: number, key: string, signal?: AbortSignal) =>

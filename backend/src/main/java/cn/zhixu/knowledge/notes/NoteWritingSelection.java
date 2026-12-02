@@ -39,6 +39,16 @@ public class NoteWritingSelection {
       Operation operation,
       String targetLanguage) {
     var note = notes.get(actor, id);
+    return validateSaved(note, version, start, end, operation, targetLanguage);
+  }
+
+  static Validated validateSaved(
+      NoteService.Note note,
+      long version,
+      int start,
+      int end,
+      Operation operation,
+      String targetLanguage) {
     if (note.restricted()) throw ApiException.hidden();
     if (note.version() != version) throw new ApiException(409, "笔记已更新，请重新选择文字");
     if (operation == Operation.TRANSLATE) {
