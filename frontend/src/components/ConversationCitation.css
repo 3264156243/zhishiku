@@ -13,6 +13,7 @@
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
+.citation-reader > .source-viewer { height: min(76dvh, 980px); min-height: 400px; }
 .citation-highlight {
   background: var(--highlight);
   color: var(--highlight-text);

@@ -5,6 +5,7 @@ import type { PointerEvent, ReactNode } from "react";
 import { documentFormat, OfficePreview, officeFormats, PreviewImage, previewHasImage, previewPath, rasterFormats, slideAspectRatio } from "../reading/OriginalPreview";
 import type { Preview } from "../reading/OriginalPreview";
 import { api, ApiError } from "../api";
+import type { CitationLocation } from "../api";
 import type { Document } from "../api";
 import { parseStates } from "../labels";
 import { highlightText, searchPattern } from "../searchMatch";
@@ -28,15 +29,22 @@ function sourcePage(document: Document, match?: SearchMatch) {
 }
 function Tool({ label, children }: { label: string; children: ReactNode }) { return <Tooltip title={label}>{children}</Tooltip>; }
 
-export default function SourceViewer({ document, match, onSelection, annotation, mode = "embedded", historical = false }: {
+export default function SourceViewer({ document, match, onSelection, annotation, mode = "embedded", historical = false, citation, initialPage, previewRequest, onPreviewError, onCopy }: {
   document: Document; match?: SearchMatch; onSelection?: (selection: SourceSelection) => void;
   annotation?: SourceLocation; mode?: "embedded" | "workspace"; historical?: boolean;
+  citation?: CitationLocation; initialPage?: number;
+  previewRequest?: (page: number, signal: AbortSignal) => Promise<Preview>;
+  onPreviewError?: (error: unknown) => void;
+  onCopy?: () => Promise<void>;
 }) {
   const extension = documentFormat(document.filename);
   const text = extension === "txt" || extension === "md", office = officeFormats.has(extension);
   const graphicalFormat = office || rasterFormats.has(extension);
   const revision = document.contentRevision ?? 1;
-  const [view, setView] = useState<View>("source"), [page, setPage] = useState(() => sourcePage(document, match));
+  const firstPage = initialPage && Number.isSafeInteger(initialPage) && initialPage > 0 ? initialPage : sourcePage(document, match);
+  const citationKey = citation ? `${citation.contentRevision}:${citation.kind}:${citation.segmentIndex}:${citation.start}:${citation.end}:${citation.page}` : "";
+  const previewFailure = useRef(onPreviewError); previewFailure.current = onPreviewError;
+  const [view, setView] = useState<View>("source"), [page, setPage] = useState(firstPage);
   const [pages, setPages] = useState(0), [pageDraft, setPageDraft] = useState<number | null>(page);
   const [preview, setPreview] = useState<Preview>(), [error, setError] = useState("");
   const [retry, setRetry] = useState(0), [zoom, setZoom] = useState<Zoom>(extension === "xlsx" ? 100 : "fit");
@@ -55,15 +63,14 @@ export default function SourceViewer({ document, match, onSelection, annotation,
   if (extension === "md") options.push({ label: "Markdown 源码", value: "syntax" });
   if (!text) options.push({ label: "提取文字", value: "extracted" });
   useEffect(() => {
-    const initialPage = sourcePage(document, match);
-    setView("source"); setPage(initialPage); setPageDraft(initialPage); setPages(0);
+    setView("source"); setPage(firstPage); setPageDraft(firstPage); setPages(0);
     setPreview(undefined); setError(""); setRotation(0); setHand(false);
     setZoom(extension === "xlsx" ? 100 : "fit");
     setNatural({ width: 850, height: 1100 });
     setFontSize(17); setLineHeight(1.85);
     // New documents, revisions and search targets reset the canvas, polling does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [document.id, revision, match?.term, match?.mode]);
+  }, [document.id, revision, match?.term, match?.mode, citationKey]);
   useEffect(() => {
     const element = stage.current;
     if (!element) return;
@@ -79,17 +86,18 @@ export default function SourceViewer({ document, match, onSelection, annotation,
     async function load(attempt = 0) {
       try {
         const endpoint = previewPath(document.id, revision, page, historical);
-        const result = await api<Preview>(endpoint, { method: "POST", signal: request.signal });
+        const result = previewRequest ? await previewRequest(page, request.signal) : await api<Preview>(endpoint, { method: "POST", signal: request.signal });
         if (!request.signal.aborted) { setPreview(result); setPages(result.pages); }
       } catch (failure) {
         if (request.signal.aborted) return;
         if (failure instanceof ApiError && failure.status === 429 && attempt < 4) { timer = setTimeout(() => void load(attempt + 1), 2000); return; }
         setError(failure instanceof Error ? failure.message : "原件预览暂不可用");
+        previewFailure.current?.(failure);
       }
     }
     timer = setTimeout(() => void load(), 100);
     return () => { clearTimeout(timer); request.abort(); };
-  }, [document.id, graphicalFormat, graphical, page, retry, revision, historical, match?.term, match?.mode]);
+  }, [document.id, graphicalFormat, graphical, page, retry, revision, historical, match?.term, match?.mode, previewRequest]);
   const annotationStatus = useSourceAnnotation(sourceRoot, graphical && pages === 0 ? undefined : annotation, revision, graphical, view, page, pages, setPage);
   function captureSelection() {
     if (!onSelection || graphical) return;
@@ -147,7 +155,7 @@ export default function SourceViewer({ document, match, onSelection, annotation,
     <div ref={stage} className={`source-stage${hand && raster ? " source-stage-hand" : ""}`} tabIndex={0} aria-label="原件阅读画布" onPointerDown={panStart} onPointerMove={panMove} onPointerUp={panEnd} onPointerCancel={panEnd}>
       <div className="source-stage-inner">
         <div className={`source-content${graphical ? " source-graphical-content" : " source-reading-sheet"}`} ref={sourceRoot} style={graphical ? undefined : { width: readingWidth, fontSize: `${fontSize * scale}px`, lineHeight }} onPointerUp={captureSelection} onKeyUp={captureSelection}>
-          {view === "extracted" ? <ParsedContent document={document} canDownload={false} /> : text ? (
+          {view === "extracted" ? <ParsedContent document={document} canDownload={false} citation={citation} onCopy={onCopy} /> : text ? (
             extension === "md" && view === "source" ? <Suspense fallback={<div className="source-loading" role="status"><Spin size="small" />正在排版 Markdown</div>}><MarkdownPreview content={document.content ?? ""} label="Markdown 原文" /></Suspense>
               : <pre className={`source-text${view === "syntax" ? " source-syntax" : ""}`}>{match ? highlightText(document.content ?? "", match.term, match.mode) : document.content ?? ""}</pre>
           ) : !graphicalFormat ? <Empty description="此格式暂不支持在线预览"><p>可通过阅读工具栏下载原文件，使用对应软件打开。</p></Empty>

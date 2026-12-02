@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Drawer, Spin } from "antd";
 import { FileTextOutlined } from "@ant-design/icons";
 import { api, type CitationLocation, type Document } from "../api";
-import ParsedContent from "./ParsedContent";
+import SourceViewer from "./SourceViewer";
+import { parseTextSegments } from "../reading/ExtractedText";
 import "./ConversationCitation.css";
 
 type Citation = { document: Document; location: CitationLocation | null };
@@ -12,7 +13,6 @@ export function CitationReader({
   conversation,
   turn,
   index,
-  canDownload,
   fileLookup = false,
 }: {
   conversation: number;
@@ -46,6 +46,11 @@ export function CitationReader({
   if (!source.isFetchedAfterMount || !source.data)
     return <Spin aria-label="正在核对引用" />;
   const { document, location } = source.data;
+  if (location && location.contentRevision !== document.contentRevision)
+    return <Alert type="error" message="引用正文版本已变化，请重新打开核对。" />;
+  const segments = parseTextSegments(document.locationsJson);
+  const body = location?.kind === "SEGMENT" ? segments[location.segmentIndex ?? -1]?.text : document.content;
+  const quote = location && body ? body.slice(location.start, location.end) : undefined;
   return (
     <div className="citation-reader">
       <header>
@@ -63,11 +68,13 @@ export function CitationReader({
           message="该引用未采集正文定位，请在原文中核对"
         />
       )}
-      <ParsedContent
+      <SourceViewer
         key={`${document.id}:${document.version}`}
         document={document}
-        canDownload={canDownload}
+        mode="workspace"
         citation={location ?? undefined}
+        initialPage={location?.page ?? undefined}
+        annotation={location && quote ? { quote, contentRevision: location.contentRevision, page: location.page ?? undefined, requestId: 0 } : undefined}
       />
     </div>
   );

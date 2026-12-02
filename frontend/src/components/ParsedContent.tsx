@@ -19,10 +19,12 @@ export default function ParsedContent({
   document,
   canDownload,
   citation,
+  onCopy,
 }: {
   document: Document;
   canDownload: boolean;
   citation?: CitationLocation;
+  onCopy?: () => Promise<void>;
 }) {
   const segments = useMemo(() => parseTextSegments(document.locationsJson), [document.locationsJson]);
   const warnings = array<string>(document.warningsJson);
@@ -108,6 +110,7 @@ export default function ParsedContent({
     }
   }
   async function copyText() {
+    if (onCopy) { await onCopy(); return; }
     try {
       await navigator.clipboard.writeText(extractedText(segments, document.content ?? ""));
       message.success("已复制提取文字");

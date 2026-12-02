@@ -7,7 +7,6 @@ import type { User } from './data/types'
 import { Workspace } from './Workspace'
 import { Brand, Feedback } from './WorkspaceParts'
 import { clearWorkspaceNavigation } from './navigation'
-import type { SourceView } from './Reader'
 
 type Screen =
   | { name: 'checking' }
@@ -21,7 +20,7 @@ function accountCache() {
   })
 }
 
-export function App({ adminUrl, Source }: { adminUrl?: string; Source?: SourceView } = {}) {
+export function App({ adminUrl }: { adminUrl?: string } = {}) {
   const [screen, setScreen] = useState<Screen>({ name: 'checking' })
   const [initialCache] = useState(accountCache)
   const cache = useRef(initialCache)
@@ -98,7 +97,7 @@ export function App({ adminUrl, Source }: { adminUrl?: string; Source?: SourceVi
     {screen.name === 'user' && !screen.user.mustChangePassword
       ? <QueryClientProvider client={cache.current}>
         <Workspace key={screen.user.id} user={screen.user} logout={logout} logoutBusy={busy} logoutError={error}
-          adminUrl={adminUrl} Source={Source} dark={dark} toggleTheme={() => {
+          adminUrl={adminUrl} dark={dark} toggleTheme={() => {
             localStorage.setItem('zhixu-workspace-theme', dark ? 'light' : 'dark')
             setDark(!dark)
           }} />

@@ -91,6 +91,7 @@ const nav = [
   },
   { id: "search", label: "搜索资料", icon: <SearchOutlined aria-hidden /> },
   { id: "chat", label: "知识问答", icon: <MessageOutlined aria-hidden /> },
+  { id: "conversationManagement", label: "会话管理", icon: <MessageOutlined aria-hidden /> },
   { id: "notes", label: "我的笔记", icon: <FileTextOutlined aria-hidden /> },
   { id: "tasks", label: "处理任务", icon: <FileTextOutlined aria-hidden /> },
   { id: "governance", label: "治理待办", icon: <BellOutlined aria-hidden /> },
@@ -221,12 +222,13 @@ export default function App() {
   }, [user?.mustChangePassword]);
   async function navigate(next: string, commit?: () => void, signal?: AbortSignal): Promise<boolean> {
     if (signal?.aborted) return false;
-    const dirty = readerDirty || (page === "chat" && chatDirty && next !== "chat") || (page === "notes" && notesDirty && next !== "notes") || (page === "prompts" && promptsDirty && next !== "prompts") || (page === "configuration" && configurationDirty && next !== "configuration") || (page === "apiCredentials" && credentialsDirty && next !== "apiCredentials") || (page === "accessRequests" && accessDirty) || (page === "userGroups" && groupsDirty) || (page === "quality" && qualityDirty) || (page === "governance" && governanceDirty);
+    const dirty = readerDirty || (page === "conversationManagement" && chatDirty && next !== "conversationManagement") || (page === "notes" && notesDirty && next !== "notes") || (page === "prompts" && promptsDirty && next !== "prompts") || (page === "configuration" && configurationDirty && next !== "configuration") || (page === "apiCredentials" && credentialsDirty && next !== "apiCredentials") || (page === "accessRequests" && accessDirty) || (page === "userGroups" && groupsDirty) || (page === "quality" && qualityDirty) || (page === "governance" && governanceDirty);
     if (dirty) {
       const discard = await new Promise<boolean>(resolve => modal.confirm({ title: "当前修改尚未保存，确定离开？", zIndex:1800, content: "离开将放弃当前未保存的修改。", okText: "放弃修改并离开", cancelText: "继续编辑", onOk: () => resolve(true), onCancel: () => resolve(false) }));
       if (!discard || signal?.aborted) return false;
     }
     cancelReaderRequest();
+    if (next === "chat") { location.assign("/workspace/chat"); return true; }
     if (next === "reviews" || next === "reviewsMine") setReviewView(next === "reviewsMine" ? "mine" : "incoming");
     setPage(next === "reviewsMine" ? "reviews" : next);
     setReader(undefined);
@@ -714,8 +716,8 @@ export default function App() {
                       "按团队和主题整理资料，让每一份知识各归其位。")
                     : page === "search"
                       ? "在你有权限访问的资料中查找内容。"
-                      : page === "chat"
-                        ? "选择知识库，保存个人会话并查看授权资料来源。"
+                      : page === "conversationManagement"
+                        ? "管理本人会话的名称、归档与导出；日常提问请进入知识问答。"
                       : page === "notes"
                         ? "记录思考，沉淀个人经验。"
                         : page === "tasks"
@@ -872,7 +874,7 @@ export default function App() {
               )}
             </>
           )}
-          {page === "chat" && <Conversations libraries={libraries.isError ? [] : libraries.data ?? []} read={read} onDirtyChange={setChatDirty} />}
+          {page === "conversationManagement" && <Conversations managementOnly libraries={libraries.isError ? [] : libraries.data ?? []} read={read} onDirtyChange={setChatDirty} />}
           {page === "search" && (
             <Search libraries={libraries.isError ? [] : libraries.data ?? []} read={(id, match) => void read(id, undefined, undefined, match)} />
           )}

@@ -25,7 +25,7 @@ type Conversation = { id: number; libraryId: number; title: string; state: strin
 type Evidence = { documentId: number | null; version: number | null; title: string | null; snippet: string | null; unavailable: boolean; location: CitationLocation | null; libraryId?: number | null };
 type Detail = { conversation: Conversation; turns: { id: number; question: string; answer: string; engine: string; strategy: string; evidence: Evidence[]; createdAt: string; retryOfTurnId: number | null; evidenceAssessment: EvidenceAssessment; prompt: { source: string; revision: number | null }; configuration: { source: string; revision: number | null; topK: number | null }; context?: { policy: string; retainedTurns: number; omittedTurns: number; available: boolean }; answerScope: { searchedLibraries: number[]; modelLibraries: number[]; matches: Evidence[] } | null }[] };
 
-export default function Conversations({ libraries, read, onDirtyChange }: { libraries: Library[]; read: (id: number) => void; onDirtyChange?: (value: boolean) => void }) {
+export default function Conversations({ libraries, read, onDirtyChange, managementOnly = false }: { libraries: Library[]; read: (id: number) => void; onDirtyChange?: (value: boolean) => void; managementOnly?: boolean }) {
   const cache = useQueryClient(), { message, modal } = App.useApp();
   const screens = Grid.useBreakpoint();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -103,6 +103,7 @@ export default function Conversations({ libraries, read, onDirtyChange }: { libr
     try { await work(); await refresh(); } catch (e) { if (!isSessionChanged(e)) { if ((e as Error).message === "生成已停止") message.info("生成已停止"); else message.error((e as Error).message); await refresh(); } } finally { setBusy(false); }
   }
   async function create() {
+    if (managementOnly) { location.assign("/workspace/chat"); return; }
     if (!validScope) return;
     await action(async () => {
       const value = await api<Conversation>("/conversations/scoped", json("POST", { libraryIds: scope, title: "新会话" }));
@@ -225,13 +226,14 @@ export default function Conversations({ libraries, read, onDirtyChange }: { libr
           <header className="conversation-toolbar">
             {!screens.md && <Button type="text" icon={<MenuOutlined aria-hidden />} aria-label="打开会话列表" onClick={() => setSidebarOpen(true)} />}
             <div className="conversation-title">
-              <h2>{c?.title ?? "知识问答"}</h2>
+              <h2>{c?.title ?? (managementOnly ? "会话管理" : "知识问答")}</h2>
               {c && <p className="conversation-scope">
                 {c.scopeLibraries === null ? names([c.libraryId]) || "当前授权知识库"
                   : c.scopeLibraries.length === 0 ? "全部可读知识库" : names(c.scopeLibraries) || "所选知识库当前不可读"}
                 {c.state === "ARCHIVED" && " · 已归档，只读"}
               </p>}
             </div>
+            {c && managementOnly && <Button href={`/workspace/chat/${c.id}`}>在助手中打开</Button>}
             {c && <Dropdown trigger={["click"]} menu={{
               items: [
                 { key: "rename", label: "重命名会话", disabled: busy || generationActive },
@@ -307,7 +309,7 @@ export default function Conversations({ libraries, read, onDirtyChange }: { libr
                           </>}
                         </div>}><Button size="small" type="text">检索信息</Button></Popover>}
                         {(turn.evidenceAssessment.state !== "NO_EVIDENCE" || !c!.apiManaged) && <details>
-                          <summary>{turn.evidenceAssessment.state === "NO_EVIDENCE" ? "调整问题或重试" : "资料摘录与重试"}</summary>
+                          <summary>{managementOnly ? "检索记录与资料摘录" : turn.evidenceAssessment.state === "NO_EVIDENCE" ? "调整问题或重试" : "资料摘录与重试"}</summary>
                           {turn.evidence.some(evidence => !evidence.unavailable && evidence.snippet) && (
                             <ul className="conversation-excerpts" aria-label="资料摘录">
                               {turn.evidence.map((evidence, index) => !evidence.unavailable && evidence.snippet && (
@@ -318,8 +320,8 @@ export default function Conversations({ libraries, read, onDirtyChange }: { libr
                           <ConversationEvidence assessment={turn.evidenceAssessment}
                             retryOf={turn.retryOfTurnId ? current.turns.findIndex(item => item.id === turn.retryOfTurnId) + 1 : undefined}
                             disabled={busy || generationActive || c!.state !== "ACTIVE" || current.turns.length >= 50}
-                            retry={c!.apiManaged ? undefined : () => void retryEvidence(turn.id)}
-                            edit={c!.apiManaged ? undefined : () => {
+                            retry={c!.apiManaged || managementOnly ? undefined : () => void retryEvidence(turn.id)}
+                            edit={c!.apiManaged || managementOnly ? undefined : () => {
                               if (question.trim() && question.trim() !== turn.question) { message.info("输入区已有问题，请先发送或清空后再载入"); return; }
                               setQuestion(turn.question);
                               document.getElementById("conversation-question")?.focus();
@@ -347,7 +349,7 @@ export default function Conversations({ libraries, read, onDirtyChange }: { libr
                   {live.text && <p>{live.text}</p>}
                 </div>}
               </div>
-              {!c!.apiManaged && <div className="conversation-composer">
+              {!c!.apiManaged && !managementOnly && <div className="conversation-composer">
                 <div className="conversation-composer-meta">
                   <GenerationMonitor key={c!.id} conversation={c!.id} pending={generationRequest?.id === c!.id ? generationRequest.key : undefined}
                     onActiveChange={setGenerationActive} onChanged={refresh} />

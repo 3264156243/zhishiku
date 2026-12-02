@@ -34,6 +34,8 @@ export interface DocumentSummary {
 }
 
 export interface SourceDocument extends DocumentSummary {
+  authorId: number
+  byteSize: number
   content?: string
   contentRevision?: number
   version: number

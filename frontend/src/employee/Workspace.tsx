@@ -10,7 +10,7 @@ import type { ConversationDetail, DocumentSummary, Favorite, SearchInput, Search
 import { LibraryPanel, librariesKey } from './Panels'
 import { NotesPanel, notesKey } from './NotesPage'
 import { Reader } from './Reader'
-import type { ReadingTarget, SourceView } from './Reader'
+import type { ReadingTarget } from './Reader'
 import { AnswerCard, Composer, Feedback, Home, Modal, Question, scopeLabel, Sidebar } from './WorkspaceParts'
 import { FavoritesPage, Notifications, RoutePage, TasksPage, signalsKey } from './PersonalPages'
 import { favoritesKey, useFavorites } from './FavoriteAction'
@@ -40,7 +40,7 @@ function dataStatus(isError: boolean, isPending: boolean, error: unknown, refetc
   return count ? null : <p className="empty">{empty}</p>
 }
 
-export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dark, toggleTheme, Source }: {
+export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dark, toggleTheme }: {
   user: User
   logout: () => Promise<void>
   logoutBusy: boolean
@@ -48,7 +48,6 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
   adminUrl?: string
   dark: boolean
   toggleTheme: () => void
-  Source?: SourceView
 }) {
   const cache = useQueryClient()
   useFavorites(true)
@@ -467,7 +466,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
             reloadSignals={() => void signalQuery.refetch()} target={nav.task} read={id => openReader({ kind: 'document', id })} />}
           {view.page === 'documents' && view.id != null && <div className="route-page inline-reader">
             <button type="button" className="back-link" onClick={() => navigate({ page: 'home' })}><ArrowLeft size={17} />返回工作台</button>
-            <Reader key={view.id} target={{ kind: 'document', id: view.id }} libraries={libraries} onRead={setRecent} onHidden={hideDocument} Source={Source} />
+            <Reader key={view.id} target={{ kind: 'document', id: view.id }} libraries={libraries} onRead={setRecent} onHidden={hideDocument} dark={dark} />
           </div>}
           {view.page === 'missing' && <RoutePage title="页面不可用">
             <button type="button" className="back-link" onClick={() => navigate({ page: 'home' })}><ArrowLeft size={17} />返回工作台</button>
@@ -490,7 +489,8 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
       <Sidebar {...sidebar} onClose={() => setDrawerOpen(false)} />
     </Modal>}
     {reader && <Modal className="reader" title="原文阅读" onClose={nav.close}>
-      <Reader target={reader} libraries={libraries} onRead={setRecent} onHidden={hideDocument} Source={Source} />
+      <Reader key={reader.kind === 'citation' ? `citation:${reader.conversationId}:${reader.turnId}:${reader.index}` : `document:${reader.id}`}
+        target={reader} libraries={libraries} onRead={setRecent} onHidden={hideDocument} dark={dark} />
     </Modal>}
     {quick && <QuickSearch restore={quick.restore} close={() => setQuick(undefined)} libraries={libraries}
       scope={quick.restore?.scope ?? (view.page === 'search' ? nav.search?.libraryIds ?? [] : view.page === 'libraries' && view.id != null ? [view.id] : [])}
