@@ -122,6 +122,18 @@ export function searchParams(input: SearchInput, limit = 20) {
   return params
 }
 
+export function retrievalBody(input: SearchInput, limit = 20) {
+  const params = searchParams(input, limit)
+  return {
+    q: input.q, libraryIds: input.libraryIds, page: input.page, pageSize: limit,
+    method: input.mode, sort: input.sort ?? 'relevance', includeInactive: false, rerank: input.rerank ?? false,
+    folderId: params.has('folderId') ? Number(params.get('folderId')) : null,
+    tagId: params.has('tagId') ? Number(params.get('tagId')) : null,
+    fileType: input.fileType ?? null, authorId: input.authorId ?? null,
+    updatedFrom: params.get('updatedFrom'), updatedBefore: params.get('updatedBefore'),
+  }
+}
+
 export function canReadLibrary(library: Library) {
   if (Array.isArray(library.permissions)) return library.permissions.includes('READ')
   return ['OWNER', 'READER', 'EDITOR', 'REVIEWER'].includes(library.memberRole ?? '')

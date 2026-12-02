@@ -1,9 +1,13 @@
 package cn.zhixu.knowledge.web;
 
+import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.search.FulltextSearchService;
+import jakarta.servlet.http.HttpServletRequest;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -18,6 +22,24 @@ public class SearchController {
   @GetMapping("/capabilities")
   public Object capabilities() {
     return search.capabilities();
+  }
+
+  @GetMapping("/quick")
+  public Object quick(
+      Principal actor,
+      @RequestParam(defaultValue = "") String q,
+      @RequestParam(required = false) Long libraryId,
+      @RequestParam(required = false) List<Long> libraryIds,
+      @RequestParam(defaultValue = "fulltext") String mode,
+      HttpServletRequest request) {
+    for (var parameter : request.getParameterMap().entrySet()) {
+      if (!List.of("q", "libraryId", "libraryIds", "mode").contains(parameter.getKey())
+          || !parameter.getKey().equals("libraryIds") && parameter.getValue().length != 1)
+        throw new ApiException(400, "快捷搜索参数无效");
+    }
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(search.quick(actor.getName(), q, libraryId, libraryIds, mode));
   }
 
   @GetMapping("/fulltext")

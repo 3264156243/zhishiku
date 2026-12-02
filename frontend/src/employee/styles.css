@@ -560,6 +560,16 @@
   .quick-search { width: min(620px, calc(100% - 22px)); }
   .quick-search-form { padding: 12px 16px 0; }
   .quick-search-form input { min-width: 0; }
+  .quick-suggestions { padding-bottom: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .quick-suggestions .panel-row { min-height: 44px; }
+  .search-mode { display: flex; gap: 7px; align-items: center; color: var(--muted); font-size: 13px; }
+  .search-mode select { min-height: 40px; max-width: 210px; border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; color: var(--ink); background: var(--surface); font: inherit; }
+  .filters-grid .search-rerank { display: flex; flex-wrap: wrap; align-items: center; align-content: start; gap: 8px; }
+  .filters-grid .search-rerank input { width: 18px; min-height: 18px; height: 18px; accent-color: var(--accent); }
+  .search-rerank small { flex-basis: 100%; line-height: 1.5; }
+  .search-execution { padding: 8px; margin-bottom: 8px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+  .search-execution p { margin: 0 0 5px; overflow-wrap: anywhere; }
+  .search-execution summary { min-height: 32px; cursor: pointer; width: fit-content; color: var(--accent); }
   .quick-history-heading, .search-tools, .reader-actions, .note-editor-state {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   }

@@ -118,7 +118,11 @@ export interface SearchResult {
   filename: string
   fileType?: string
   snippet?: string
+  version: number
 }
+
+export type SearchMode = 'fulltext' | 'exact' | 'semantic' | 'hybrid'
+export interface SearchSuggestion { query: string; kind?: 'TITLE' | 'SIMILAR_TITLE' }
 
 export interface SearchPage {
   items: SearchResult[]
@@ -126,6 +130,16 @@ export interface SearchPage {
   page: number
   pageSize: number
   engine: string
+  requestedMode?: SearchMode
+  effectiveMode?: SearchMode
+  fallbackReason?: string | null
+  strategy?: string
+  model?: string | null
+  vectorAttempted?: boolean
+  asOf?: string
+  resolvedLibraries?: number[]
+  matches?: Record<string, 'KEYWORD' | 'SEMANTIC' | 'BOTH'>
+  rerank?: { requested: boolean; attempted: boolean; applied: boolean; reason: string; model?: string | null; strategy: string }
 }
 
 export interface CatalogFilter {
@@ -156,7 +170,9 @@ export interface SearchInput extends SearchFilters {
   q: string
   page: number
   libraryIds: number[]
-  mode?: 'fulltext' | 'exact'
+  mode?: SearchMode
+  rerank?: boolean
+  statisticsRequestId?: string
 }
 
 export interface SearchCapabilities {

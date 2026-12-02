@@ -8,10 +8,14 @@ export function accessPermissionLabel(permission: string) {
 
 export function refreshAccess(cache: QueryClient) {
   const keys = [
-    'libraries', 'my-requests', 'documents', 'search', 'search-quick', 'search-authors',
+    'libraries', 'my-requests', 'documents', 'search-quick', 'search-suggestions', 'search-verification', 'search-authors',
     'source-document', 'source-citation', 'favorites', 'notes', 'note', 'note-submissions',
     'contribution-document', 'my-reviews',
   ]
-  return Promise.all(keys.map(key => cache.invalidateQueries({ queryKey: [key] })))
+  return Promise.all([
+    // Permission refresh verifies the current page; only an explicit search may call retrieval models.
+    cache.invalidateQueries({ queryKey: ['search'], refetchType: 'none' }),
+    ...keys.map(key => cache.invalidateQueries({ queryKey: [key] })),
+  ])
 }
 

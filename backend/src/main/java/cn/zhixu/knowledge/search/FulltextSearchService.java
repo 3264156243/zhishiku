@@ -218,6 +218,25 @@ public class FulltextSearchService {
     return result;
   }
 
+  /** Read-only typeahead: validate the whole explicit scope even when the input is empty. */
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public Result quick(String actor, String input, Long library, List<Long> scope, String mode) {
+    long user = user(actor);
+    if (library != null && scope != null) throw new ApiException(400, "请只指定一个知识库范围");
+    if (scope != null && scope.isEmpty()) throw new ApiException(400, "请选择有效的知识库范围");
+    String term = input == null ? "" : input.strip();
+    if (term.codePoints()
+        .anyMatch(cp -> Character.isISOControl(cp) || cp >= 0xd800 && cp <= 0xdfff))
+      throw new ApiException(400, "搜索词不能包含控制字符");
+    var libraries = scope == null ? lockedLibraries(user, library) : lockedScope(user, scope);
+    var result =
+        searchWithScope(
+            actor, term, null, null, null, 1, 5, mode, Filters.defaults(), null, libraries, false);
+    for (long id : libraries) content.role(id, user(actor));
+    user(actor);
+    return result;
+  }
+
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Result searchForCredential(
       String actor,

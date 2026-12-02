@@ -10,6 +10,7 @@ import cn.zhixu.knowledge.audit.AuditService;
 import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.content.*;
 import cn.zhixu.knowledge.notes.NoteService;
+import cn.zhixu.knowledge.search.FulltextSearchService;
 import cn.zhixu.knowledge.search.PersonalSearchService;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +36,7 @@ class PersonalWorkspaceTest {
   @Autowired GovernanceService governance;
   @Autowired DocumentMetadataService metadata;
   @Autowired PersonalSearchService workspace;
+  @Autowired FulltextSearchService search;
   @Autowired NoteService notes;
   @Autowired MockMvc mvc;
   @MockitoSpyBean AuditService audit;
@@ -312,6 +314,156 @@ class PersonalWorkspaceTest {
                 .param("userId", String.valueOf(id(reader))))
         .andExpect(status().isBadRequest());
     assertEquals(400, failure(() -> workspace.suggestionsSelected(reader, "差旅", List.of())));
+  }
+
+  @Test
+  void suggestionsUseTitlesOnlyAndMarkLocalSpellingCandidates() {
+    assertTrue(workspace.suggestions(reader, "正文", library).isEmpty());
+    assertEquals("TITLE", workspace.suggestions(reader, "差旅", library).getFirst().kind());
+    var similar = workspace.suggestions(reader, "差泼制度", library);
+    assertEquals(List.of(new PersonalSearchService.Suggestion("授权差旅制度", "SIMILAR_TITLE")), similar);
+    content.upload(owner, library, "秘密并购方案.txt", "尚未发布".getBytes(StandardCharsets.UTF_8));
+    assertTrue(workspace.suggestions(reader, "秘密并购", library).isEmpty());
+    governance.access(owner, document, true, List.of(id(owner)), 2);
+    assertTrue(workspace.suggestions(reader, "差泼制度", library).isEmpty());
+    assertTrue(workspace.suggestions(reader, "差旅", library).isEmpty());
+  }
+
+  @Test
+  void suggestionMatchingEscapesWildcardsAndUsesUnicodeCodePointLimit() {
+    assertTrue(workspace.suggestions(reader, "%", library).isEmpty());
+    assertTrue(workspace.suggestions(reader, "_", library).isEmpty());
+    assertTrue(workspace.suggestions(reader, "!", library).isEmpty());
+    assertTrue(workspace.suggestions(reader, "𠮷".repeat(256), library).isEmpty());
+    assertEquals(400, failure(() -> workspace.suggestions(reader, "𠮷".repeat(257), library)));
+    assertEquals(400, failure(() -> workspace.suggestions(reader, "坏\n词", library)));
+    assertEquals(
+        400, failure(() -> workspace.suggestionsSelected(reader, "", List.of(library, library))));
+    assertEquals(400, failure(() -> workspace.suggestions(reader, "", 0L)));
+    assertEquals(404, failure(() -> workspace.suggestions(other, "", library)));
+    assertEquals(404, failure(() -> workspace.suggestionsSelected(other, "", List.of(library))));
+  }
+
+  @Test
+  void suggestionDictionaryIsBoundedButDirectTitleSearchStillWorks() {
+    // SQL fixtures only vary title cardinality; no parsed body or extra authorization is needed.
+    for (int index = 0; index < 201; index++)
+      jdbc.update(
+          "INSERT INTO knowledge_document(library_id,author_id,title,filename,content,"
+              + "original_data,sha256,byte_size,status,parse_state) SELECT"
+              + " library_id,author_id,?,filename,'',original_data,?,byte_size,'PUBLISHED','READY'"
+              + " FROM knowledge_document WHERE id=?",
+          "普通资料" + index,
+          String.format("%064d", index),
+          document);
+    assertTrue(workspace.suggestions(reader, "差泼制度", library).isEmpty());
+    assertEquals("TITLE", workspace.suggestions(reader, "授权差旅制度", library).getFirst().kind());
+    assertTrue(workspace.suggestions(reader, "普通资料", library).size() <= 5);
+  }
+
+  @Test
+  void suggestionResponsesDoNotExposeIdsSnippetsOrCountsAndCannotBeCached() throws Exception {
+    mvc.perform(
+            get("/api/search/suggestions")
+                .with(user(owner))
+                .session(session())
+                .param("q", "差泼制度")
+                .param("libraryId", String.valueOf(library)))
+        .andExpect(status().isOk())
+        .andExpect(
+            header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+        .andExpect(jsonPath("$[0].query").value("授权差旅制度"))
+        .andExpect(jsonPath("$[0].kind").value("SIMILAR_TITLE"))
+        .andExpect(jsonPath("$[0].id").doesNotExist())
+        .andExpect(jsonPath("$[0].snippet").doesNotExist())
+        .andExpect(jsonPath("$[0].total").doesNotExist());
+  }
+
+  @Test
+  void suggestionsAndQuickSearchRecheckDerivedSourceAuthorization() {
+    long source = content.createLibrary(owner, "建议来源库", "");
+    content.member(owner, source, id(reader), "READER");
+    // Synthetic lineage isolates the shared source-authorization predicate from note creation.
+    jdbc.update(
+        "INSERT INTO document_provenance_library(document_id,source_library_id) VALUES (?,?)",
+        document,
+        source);
+    assertFalse(workspace.suggestions(reader, "差泼制度", library).isEmpty());
+    assertEquals(1, search.quick(reader, "差旅", library, null, "exact").total());
+    content.revoke(owner, source, id(reader));
+    assertTrue(workspace.suggestions(reader, "差泼制度", library).isEmpty());
+    assertTrue(workspace.suggestions(reader, "差旅", library).isEmpty());
+    assertEquals(0, search.quick(reader, "差旅", library, null, "exact").total());
+  }
+
+  @Test
+  void quickSearchUsesFixedFiveAndNeverRecordsSearchStatisticsOrHistory() throws Exception {
+    long before =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM usage_metric WHERE library_id=?", Long.class, library);
+    for (String q : List.of("差旅", "不存在", "")) {
+      mvc.perform(
+              get("/api/search/quick")
+                  .with(user(owner))
+                  .session(session())
+                  .param("q", q)
+                  .param("libraryId", String.valueOf(library)))
+          .andExpect(status().isOk())
+          .andExpect(
+              header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+          .andExpect(jsonPath("$.page").value(1))
+          .andExpect(jsonPath("$.pageSize").value(5));
+      search.quick(reader, q, null, List.of(library), "exact");
+      search.quick(reader, q, null, null, "fulltext");
+      workspace.suggestions(reader, q, library);
+    }
+    assertEquals(
+        before,
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM usage_metric WHERE library_id=?", Long.class, library));
+    assertTrue(workspace.history(owner).isEmpty());
+    assertTrue(workspace.history(reader).isEmpty());
+  }
+
+  @Test
+  void quickSearchValidatesEmptyInputScopesAndRejectsUnknownParameters() throws Exception {
+    assertEquals(400, failure(() -> search.quick(reader, "", null, List.of(), "fulltext")));
+    assertEquals(
+        400, failure(() -> search.quick(reader, "", null, List.of(library, library), "fulltext")));
+    assertEquals(400, failure(() -> search.quick(reader, "", 0L, null, "fulltext")));
+    assertEquals(
+        400, failure(() -> search.quick(reader, "", library, List.of(library), "fulltext")));
+    assertEquals(404, failure(() -> search.quick(other, "", library, null, "fulltext")));
+    assertEquals(404, failure(() -> search.quick(other, "", null, List.of(library), "fulltext")));
+    for (String key : List.of("page", "pageSize", "userId", "includeInactive", "folderId"))
+      mvc.perform(get("/api/search/quick").with(user(owner)).session(session()).param(key, "1"))
+          .andExpect(status().isBadRequest());
+    mvc.perform(get("/api/search/quick").with(user(owner)).session(session()).param("q", "a", "b"))
+        .andExpect(status().isBadRequest());
+    mvc.perform(
+            get("/api/search/quick").with(user(owner)).session(session()).param("mode", "semantic"))
+        .andExpect(status().isBadRequest());
+    mvc.perform(
+            get("/api/search/quick").with(user(owner)).session(session()).param("libraryIds", ""))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void quickSearchFiltersAclValidityAndWholeSelectedScope() {
+    assertEquals(1, search.quick(reader, "差旅", null, List.of(library), "exact").total());
+    governance.access(owner, document, true, List.of(id(owner)), 2);
+    assertEquals(0, search.quick(reader, "差旅", library, null, "exact").total());
+    assertEquals(1, search.quick(owner, "差旅", library, null, "exact").total());
+    metadata.saveValidity(owner, document, null, Instant.parse("2000-01-01T00:00:00Z"), null, 3);
+    assertEquals(0, search.quick(owner, "差旅", library, null, "exact").total());
+    long second = content.createLibrary(owner, "快捷第二库", "");
+    assertEquals(
+        404, failure(() -> search.quick(reader, "", null, List.of(library, second), "exact")));
+    content.member(owner, second, id(reader), "READER");
+    assertEquals(0, search.quick(reader, "", null, List.of(library, second), "exact").total());
+    content.revoke(owner, second, id(reader));
+    assertEquals(
+        404, failure(() -> search.quick(reader, "差旅", null, List.of(library, second), "exact")));
   }
 
   @Test

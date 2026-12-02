@@ -1,0 +1,27 @@
+.zhixu-workspace .answer-feedback-entry { padding-left: 46px; margin-top: 10px; }
+.zhixu-workspace dialog.answer-feedback-panel { inset: 0; margin: auto; width: min(620px, calc(100vw - 32px)); height: fit-content; max-height: calc(100dvh - 32px); border-radius: 14px; }
+.zhixu-workspace .answer-feedback-panel .modal-inner { height: auto; }
+.zhixu-workspace .answer-feedback-body { padding: 20px 24px 24px; overflow: auto; }
+.zhixu-workspace .answer-feedback-hint { color: var(--muted); font-size: 13px; line-height: 1.7; margin-bottom: 16px; }
+.zhixu-workspace .answer-feedback-state { margin-bottom: 16px; font-size: 14px; }
+.zhixu-workspace .answer-feedback-body fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.zhixu-workspace .answer-feedback-body legend { margin-bottom: 10px; font-size: 14px; font-weight: 650; }
+.zhixu-workspace .answer-feedback-ratings { display: flex; gap: 20px; margin-bottom: 18px; }
+.zhixu-workspace .answer-feedback-ratings label { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; font-size: 14px; }
+.zhixu-workspace .answer-feedback-field { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; font-size: 14px; }
+.zhixu-workspace .answer-feedback-field select, .zhixu-workspace .answer-feedback-field textarea { width: 100%; padding: 10px 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.zhixu-workspace .answer-feedback-field textarea { resize: vertical; min-height: 100px; line-height: 1.7; }
+.zhixu-workspace .answer-feedback-field textarea::placeholder { color: var(--muted); }
+.zhixu-workspace .answer-feedback-count { margin-top: 6px; color: var(--muted); font-size: 12px; text-align: right; }
+.zhixu-workspace .answer-feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+.zhixu-workspace .answer-feedback-actions .primary-button { padding: 10px 16px; }
+.zhixu-workspace .answer-feedback-history { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; font-size: 13px; }
+.zhixu-workspace .answer-feedback-history summary { cursor: pointer; color: var(--muted); }
+.zhixu-workspace .answer-feedback-history ol { padding-left: 20px; margin-top: 12px; }
+.zhixu-workspace .answer-feedback-history li { margin-block: 12px; line-height: 1.65; }
+.zhixu-workspace .answer-feedback-comment { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+@media (max-width: 600px) {
+  .zhixu-workspace .answer-feedback-entry { padding-left: 0; }
+  .zhixu-workspace .answer-feedback-body { padding: 16px; }
+  .zhixu-workspace dialog.answer-feedback-panel { max-height: calc(100dvh - 20px); }
+}

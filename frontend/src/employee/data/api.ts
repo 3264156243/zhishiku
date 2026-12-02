@@ -1,11 +1,11 @@
 import { previewPath } from '../../reading/OriginalPreview'
 import type { Preview } from '../../reading/OriginalPreview'
-import { ApiError, readGeneration, scopeParams, searchParams } from './protocol'
+import { ApiError, readGeneration, retrievalBody, scopeParams, searchParams } from './protocol'
 import type { GenerationEvent } from './protocol'
 import type {
   AccessApplication, AccessTarget, Citation, Conversation, ConversationDetail, DocumentSummary, GenerationRecord, Library,
   CatalogFilter, CursorPage, Favorite, Folder, Note, NoteRevision, NoteSubmission, PersonalRequest, PersonalReview, SearchCapabilities,
-  ProcessingTask, ReviewGuidance, SearchHistory, SearchInput, SearchPage, SendRequest, SourceDocument, Tag,
+  ProcessingTask, ReviewGuidance, SearchHistory, SearchInput, SearchPage, SearchSuggestion, SendRequest, SourceDocument, Tag,
   UploadIdentity, UploadSession, User, WorkspaceSignals,
 } from './types'
 
@@ -53,12 +53,30 @@ function json(method: string, value: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }
 }
 
+function awaitWithSignal<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    pending.then(value => {
+      signal.removeEventListener('abort', abort)
+      if (signal.aborted) reject(signal.reason)
+      else resolve(value)
+    }, error => {
+      signal.removeEventListener('abort', abort)
+      reject(error)
+    })
+  })
+}
+
 async function request(current: Session, path: string, options: RequestInit = {}, login = false) {
   const sessionSignal = current.controller.signal
   const signal = options.signal ? AbortSignal.any([sessionSignal, options.signal]) : sessionSignal
+  signal.throwIfAborted()
   const headers = new Headers(options.headers)
   if (options.method && !['GET', 'HEAD'].includes(options.method)) {
-    const csrf = await securityToken(current)
+    // A caller may stop waiting without cancelling the token shared by other requests.
+    const csrf = await awaitWithSignal(securityToken(current), signal)
     headers.set(csrf.headerName, csrf.token)
   }
   signal.throwIfAborted()
@@ -83,7 +101,7 @@ async function request(current: Session, path: string, options: RequestInit = {}
 
 function securityToken(current: Session) {
   if (!current.csrf) {
-    current.csrf = request(current, '/auth/csrf').then(async ({ response, signal }) => {
+    current.csrf = request(current, '/auth/csrf', { signal: AbortSignal.timeout(8000) }).then(async ({ response, signal }) => {
       const value: Csrf = await response.json()
       signal.throwIfAborted()
       if (!value || typeof value.token !== 'string' || typeof value.headerName !== 'string' || !value.token || !value.headerName) {
@@ -108,6 +126,19 @@ async function api<T>(path: string, options: RequestInit = {}, login = false): P
     throw new ApiError(response.status, '接口未返回 JSON，请检查隔离 API 代理配置。')
   }
   return JSON.parse(body) as T
+}
+
+// Shared employee modules must retain the same session cancellation and CSRF boundary.
+export { api as workspaceApi }
+
+async function searchRequest<T>(path: string, options: RequestInit, signal: AbortSignal | undefined, milliseconds = 10_000) {
+  const deadline = AbortSignal.timeout(milliseconds)
+  try {
+    return await api<T>(path, { ...options, signal: signal ? AbortSignal.any([signal, deadline]) : deadline })
+  } catch (error) {
+    if (deadline.aborted && !signal?.aborted) throw new Error('搜索请求超时，请重试。')
+    throw error
+  }
 }
 
 export const client = {
@@ -166,7 +197,11 @@ export const client = {
   searchCapabilities: (signal?: AbortSignal) => api<SearchCapabilities>('/search/capabilities', { signal }),
   searchAuthors: (ids: number[], signal?: AbortSignal) =>
     api<{ id: number; displayName: string }[]>(`/search/authors?${scopeParams(ids)}`, { signal }),
-  searchHistory: (signal?: AbortSignal) => api<SearchHistory[]>('/search/history', { signal }),
+  searchHistory: (signal?: AbortSignal) => api<SearchHistory[]>('/search/history?includeSemantic=true', { signal }),
+  searchSuggestions: (q: string, ids: number[], signal?: AbortSignal) =>
+    searchRequest<SearchSuggestion[]>(`/search/suggestions?${scopeParams(ids)}&q=${encodeURIComponent(q)}`, {}, signal),
+  quickSearch: (q: string, ids: number[], signal?: AbortSignal) =>
+    searchRequest<SearchPage>(`/search/quick?${scopeParams(ids)}&q=${encodeURIComponent(q)}&mode=fulltext`, {}, signal),
   rememberSearch: ({ q, mode, libraryIds }: SearchInput) => api<void>('/search/history', json('POST', {
     query: q, mode: mode ?? 'fulltext',
     ...(libraryIds.length === 1 ? { libraryId: libraryIds[0] } : libraryIds.length > 1 ? { libraryIds } : {}),
@@ -199,8 +234,19 @@ export const client = {
     api<Citation>(`/conversations/${id}/turns/${turn}/citations/${index}`, { signal }),
   preview: (id: number, revision: number, page: number, signal?: AbortSignal) =>
     api<Preview>(previewPath(id, revision, page), { method: 'POST', signal }),
-  search: (input: SearchInput, signal?: AbortSignal, limit?: number) =>
-    api<SearchPage>(`/search/fulltext?${searchParams(input, limit)}`, { signal }),
+  search: (input: SearchInput, signal?: AbortSignal, limit = 20) => {
+    const headers = new Headers()
+    if (input.statisticsRequestId) headers.set('X-Statistics-Request-Id', input.statisticsRequestId)
+    if (input.mode === 'semantic' || input.mode === 'hybrid') {
+      headers.set('Content-Type', 'application/json')
+      return searchRequest<SearchPage>('/search/retrieval', {
+        method: 'POST', headers, body: JSON.stringify(retrievalBody(input, limit)),
+      }, signal, input.rerank ? 20_000 : 10_000)
+    }
+    return searchRequest<SearchPage>(`/search/fulltext?${searchParams(input, limit)}`, { headers }, signal)
+  },
+  verifySearch: (libraryIds: number[], versions: Record<string, number>, signal?: AbortSignal) =>
+    searchRequest<void>('/search/retrieval/verify', json('POST', { libraryIds, versions, includeInactive: false }), signal, 4_000),
   listConversations: (signal?: AbortSignal) => api<Conversation[]>('/conversations', { signal }),
   getConversation: (id: number, signal?: AbortSignal) => api<ConversationDetail>(`/conversations/${id}`, { signal }),
   createConversation: (title: string, libraryIds: number[]) =>

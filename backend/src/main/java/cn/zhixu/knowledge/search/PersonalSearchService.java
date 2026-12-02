@@ -42,12 +42,16 @@ public class PersonalSearchService {
   public record Favorite(
       long documentId, long libraryId, String title, String libraryName, Instant createdAt) {}
 
-  public record Suggestion(String query) {}
+  public record Suggestion(String query, String kind) {
+    public Suggestion(String query) {
+      this(query, "TITLE");
+    }
+  }
 
   private final JdbcTemplate jdbc;
   private final AccountService accounts;
   private final ContentRepository content;
-  private final FulltextSearchService search;
+  private final SearchSuggestionService searchSuggestions;
   private final AuditService audit;
   private final Clock clock;
 
@@ -55,13 +59,13 @@ public class PersonalSearchService {
       JdbcTemplate jdbc,
       AccountService accounts,
       ContentRepository content,
-      FulltextSearchService search,
+      SearchSuggestionService searchSuggestions,
       AuditService audit,
       Clock clock) {
     this.jdbc = jdbc;
     this.accounts = accounts;
     this.content = content;
-    this.search = search;
+    this.searchSuggestions = searchSuggestions;
     this.audit = audit;
     this.clock = clock;
   }
@@ -325,26 +329,17 @@ public class PersonalSearchService {
   }
 
   public List<Suggestion> suggestions(String actor, String input, Long library) {
-    user(actor);
-    if (input == null || input.isBlank()) return List.of();
-    String q = query(input);
-    return search.search(actor, q, library, null, null, 1, 5, "exact").items().stream()
-        .map(item -> new Suggestion(item.title()))
-        .distinct()
+    return searchSuggestions
+        .suggestions(actor, input, library == null ? null : List.of(library))
+        .stream()
+        .map(item -> new Suggestion(item.query(), item.kind()))
         .toList();
   }
 
   public List<Suggestion> suggestionsSelected(String actor, String input, List<Long> libraries) {
-    user(actor);
     if (libraries == null || libraries.isEmpty()) throw new ApiException(400, "请选择知识库范围");
-    String q = query(input);
-    return search
-        .searchSelected(
-            actor, q, libraries, 1, 5, "exact", FulltextSearchService.Filters.defaults())
-        .items()
-        .stream()
-        .map(item -> new Suggestion(item.title()))
-        .distinct()
+    return searchSuggestions.suggestions(actor, input, libraries).stream()
+        .map(item -> new Suggestion(item.query(), item.kind()))
         .toList();
   }
 }

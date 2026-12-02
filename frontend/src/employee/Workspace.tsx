@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowUpRight, BookOpen, ChevronDown, LogOut, Menu, Moon, Pan
 import { aborted, client, problem } from './data/api'
 import { refreshAccess } from './data/access'
 import { detailKey, generationsKey, activeGeneration, useGenerations } from './data/generations'
-import { canReadLibrary, normalizeQuestion } from './data/protocol'
+import { ApiError, canReadLibrary, normalizeQuestion } from './data/protocol'
 import type { ConversationDetail, DocumentSummary, Favorite, SearchInput, SearchPage, User, WorkspaceSignals } from './data/types'
 import { LibraryPanel, librariesKey } from './Panels'
 import { NotesPanel, notesKey } from './NotesPage'
@@ -16,6 +16,7 @@ import { FavoritesPage, Notifications, RoutePage, TasksPage, signalsKey } from '
 import { favoritesKey, useFavorites } from './FavoriteAction'
 import { QuickSearch, SearchPanel, useSearchHistoryWrite } from './SearchPages'
 import { pageLabel, useWorkspaceNavigation } from './navigation'
+import { AnswerFeedback } from './AnswerFeedback'
 import type { QuickSearchReturn, View } from './navigation'
 
 function adminLink(config?: string) {
@@ -38,6 +39,10 @@ function dataStatus(isError: boolean, isPending: boolean, error: unknown, refetc
   if (isError) return <Feedback error={problem(error)} retry={refetch} />
   if (isPending) return <Feedback loading={loading} />
   return count ? null : <p className="empty">{empty}</p>
+}
+
+function invalidAccess(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404, 409].includes(error.status)
 }
 
 export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dark, toggleTheme }: {
@@ -111,6 +116,12 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
   const attempt = activeId != null ? attempts[activeId] : undefined
   const detail = detailQuery.isError ? undefined : detailQuery.data
   const conversation = detail?.conversation
+  // Keep transiently hidden UI mounted so a failed poll cannot discard an unsaved feedback draft.
+  // Confirmed loss of access discards this subtree instead of retaining sensitive state.
+  const retainedDetail = detailQuery.isError && invalidAccess(detailQuery.error) || libraryQuery.isError && invalidAccess(libraryQuery.error)
+    ? undefined : detailQuery.data
+  const retainedConversation = retainedDetail?.conversation
+  const conversationVerified = !detailQuery.isError && !libraryQuery.isError
   const observer = useQuery({
     queryKey: generationsKey(activeId ?? 0),
     queryFn: ({ signal }) => client.generations(activeId!, signal),
@@ -232,7 +243,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
 
   async function send() {
     if (createLock.current || busy || readOnly || activeRecord || attempt ||
-      (activeId == null ? !homeReady : !conversation)) return
+      (activeId == null ? !homeReady : !conversation || !conversationVerified)) return
     let question: string
     try {
       question = normalizeQuestion(draft)
@@ -299,7 +310,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
     if (!previous || reader) return
     if (nav.quickReturn) setQuick({ restore: nav.quickReturn })
     if (view.page === 'libraries' && view.id != null) void cache.invalidateQueries({ queryKey: ['documents', view.id] })
-    if (view.page === 'search') void cache.invalidateQueries({ queryKey: ['search'] })
+    if (view.page === 'search') void cache.invalidateQueries({ queryKey: ['search-verification'] })
     if (view.page === 'tasks') void cache.invalidateQueries({ queryKey: ['my-reviews'] })
     if (view.page === 'notes' && view.id != null) void cache.invalidateQueries({ queryKey: ['note-submissions', view.id] })
     void cache.invalidateQueries({ queryKey: ['contribution-document', previous.id] })
@@ -312,7 +323,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
 
   async function hideDocument(target: ReadingTarget) {
     setRecent(previous => previous?.id === target.id ? undefined : previous)
-    const keys = [['documents'], ['search'], ['search-quick'], ['conversation'], ['my-reviews'],
+    const keys = [['documents'], ['search'], ['search-quick'], ['search-suggestions'], ['search-verification'], ['conversation'], ['my-reviews'],
       ['note-submissions'], ['note'], notesKey, favoritesKey, signalsKey]
     await Promise.all(keys.map(queryKey => cache.cancelQueries({ queryKey })))
     cache.setQueriesData<DocumentSummary[]>({ queryKey: ['documents'] }, previous => previous?.filter(item => item.id !== target.id))
@@ -339,7 +350,9 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
         }
       }),
     }))
-    void Promise.all([...keys, ['libraries']].map(queryKey => cache.invalidateQueries({ queryKey })))
+    void Promise.all([...keys, ['libraries']].map(queryKey => cache.invalidateQueries({
+      queryKey, refetchType: queryKey[0] === 'search' ? 'none' : 'active',
+    })))
   }
 
   const sidebar = {
@@ -363,7 +376,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
       <p className="error-row" role="status">已选的知识库当前不可用，请重新选择范围。</p>}
     <Composer value={draft} onChange={changeDraft} fieldRef={field} libraryIds={activeScope} libraries={libraries}
       onScope={activeId == null ? setScope : undefined} onSend={() => void send()} busy={busy}
-      blocked={activeId == null ? libraryQuery.isPending || libraryQuery.isError || selectedScopeUnavailable : !!attempt || !!activeRecord}
+      blocked={activeId == null ? libraryQuery.isPending || libraryQuery.isError || selectedScopeUnavailable : !conversationVerified || !!attempt || !!activeRecord}
       home={activeId == null} />
   </>
 
@@ -423,17 +436,20 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
             onReading={() => { if (recent) openReader({ kind: 'document', id: recent.id }) }}
             onNote={id => navigate({ page: 'notes', id })} assistant={view.page === 'chat'} />}
           {activeId != null && <div className="conversation">
-              {detailQuery.isError ? <Feedback error={problem(detailQuery.error)} retry={() => void detailQuery.refetch()} />
-              : !conversation ? <Feedback loading="正在读取会话…" /> : <>
-                <div className="conversation-heading"><h1>{conversation.title}</h1><p><BookOpen size={15} />{scopeLabel(activeScope, libraries)}</p></div>
-                {turns.map(turn => <article className="turn" key={turn.id}>
+              {detailQuery.isError && <Feedback error={problem(detailQuery.error)} retry={() => void detailQuery.refetch()} />}
+              {!detailQuery.isError && libraryQuery.isError && <Feedback error="知识库权限暂不可核验，已隐藏会话内容。" retry={() => void libraryQuery.refetch()} />}
+              {!retainedConversation ? !detailQuery.isError && !libraryQuery.isError && <Feedback loading="正在读取会话…" /> : <div hidden={!conversationVerified}>
+                <div className="conversation-heading"><h1>{retainedConversation.title}</h1><p><BookOpen size={15} />{scopeLabel(retainedConversation.scopeLibraries ?? [retainedConversation.libraryId], libraries)}</p></div>
+                {retainedDetail!.turns.map(turn => <article className="turn" key={turn.id}>
                   <Question text={turn.question} />
                   <AnswerCard turn={turn} onCitation={index => {
                     const id = turn.evidence[index]?.documentId
                     if (id != null) openReader({ kind: 'citation', id, conversationId: activeId, turnId: turn.id, index })
                   }} />
+                  <AnswerFeedback conversation={activeId} turn={turn.id} available={!turn.evidence.some(item => item.unavailable)}
+                    verified={conversationVerified} readOnly={retainedConversation.state !== 'ACTIVE' || retainedConversation.apiManaged} />
                 </article>)}
-                {attempt && !turns.some(turn => turn.id === attempt.turnId) && <div className="pending-turn">
+                {attempt && !retainedDetail!.turns.some(turn => turn.id === attempt.turnId) && <div className="pending-turn">
                   <Question text={attempt.request.question} />
                   {attempt.phase === 'UNRESOLVED'
                     ? <div className="error-row" role="alert">
@@ -443,8 +459,8 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
                     </div>
                     : <><Feedback loading={generationLabels[attempt.phase]} />{attempt.text && <p className="live-answer">{attempt.text}</p>}</>}
                 </div>}
-                {!turns.length && !attempt && <p className="empty">这段对话还没有消息。</p>}
-              </>}
+                {!retainedDetail!.turns.length && !attempt && <p className="empty">这段对话还没有消息。</p>}
+              </div>}
             </div>}
           {view.page === 'libraries' && <RoutePage title={libraries.find(item => item.id === view.id)?.name || '知识库'}>
             <div className="page-sheet"><LibraryPanel libraries={libraries} status={librariesStatus} libraryId={view.id} userId={user.id}
@@ -473,7 +489,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
           </RoutePage>}
           </div>
         </div>
-        {activeId != null && conversation && <div className="chat-bottom"><div className="chat-bottom-inner">
+        {activeId != null && conversation && conversationVerified && <div className="chat-bottom"><div className="chat-bottom-inner">
           {observer.isError && <Feedback error={problem(observer.error)} retry={() => void observer.refetch()} />}
           {activeRecord && <div className="generation-actions">
             <Feedback loading={generationLabels[activeRecord.state]} />

@@ -7,7 +7,9 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.security.Principal;
 import java.util.List;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -98,7 +100,10 @@ public class PersonalSearchController {
         throw new ApiException(400, "搜索建议参数无效");
     }
     if (libraryId != null && libraryIds != null) throw new ApiException(400, "请只指定一个知识库范围");
-    if (libraryIds != null) return service.suggestionsSelected(p.getName(), q, libraryIds);
-    return service.suggestions(p.getName(), q, libraryId);
+    var result =
+        libraryIds != null
+            ? service.suggestionsSelected(p.getName(), q, libraryIds)
+            : service.suggestions(p.getName(), q, libraryId);
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
   }
 }
