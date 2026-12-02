@@ -3,6 +3,7 @@ package cn.zhixu.knowledge.notes;
 import cn.zhixu.knowledge.audit.AuditService;
 import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.content.ContentRepository;
+import cn.zhixu.knowledge.content.DocumentValiditySql;
 import cn.zhixu.knowledge.identity.AccountService;
 import cn.zhixu.knowledge.storage.DownloadBudget;
 import cn.zhixu.knowledge.storage.DownloadTarget;
@@ -27,7 +28,19 @@ public class NoteService {
       long version,
       boolean restricted,
       String origin,
-      Instant updatedAt) {
+      Instant updatedAt,
+      boolean writingBound) {
+    public Note(
+        long id,
+        String title,
+        String content,
+        long version,
+        boolean restricted,
+        String origin,
+        Instant updatedAt) {
+      this(id, title, content, version, restricted, origin, updatedAt, false);
+    }
+
     public Note(long id, String title, String content, long version, Instant updatedAt) {
       this(id, title, content, version, false, "MANUAL", updatedAt);
     }
@@ -44,6 +57,7 @@ public class NoteService {
   private final NoteOriginService origins;
   private final NoteOrganizationService organization;
   private final NoteAttachmentService attachments;
+  private final NoteWritingProvenance writing;
 
   public NoteService(
       JdbcTemplate jdbc,
@@ -52,7 +66,8 @@ public class NoteService {
       ContentRepository ids,
       NoteOriginService origins,
       NoteOrganizationService organization,
-      NoteAttachmentService attachments) {
+      NoteAttachmentService attachments,
+      NoteWritingProvenance writing) {
     this.jdbc = jdbc;
     this.accounts = accounts;
     this.audit = audit;
@@ -60,6 +75,7 @@ public class NoteService {
     this.origins = origins;
     this.organization = organization;
     this.attachments = attachments;
+    this.writing = writing;
   }
 
   public List<Note> list(String actor) {
@@ -83,8 +99,14 @@ public class NoteService {
             .toList();
     List<Object> args = new ArrayList<>();
     args.add(uid);
+    args.add(uid);
     String sql =
-        "SELECT n.id,n.title,n.content,n.version,n.updated_at FROM personal_note n WHERE"
+        DocumentValiditySql.forWritingNotes()
+            + "SELECT n.id,n.title,n.content,n.version,n.updated_at,"
+            + NoteWritingProvenance.boundSql("n")
+            + ","
+            + NoteWritingProvenance.blockedSql("n")
+            + " FROM personal_note n WHERE"
             + " n.owner_id=?";
     sql += " AND (NOT EXISTS(SELECT 1 FROM personal_note_origin o WHERE o.note_id=n.id)";
     if (!provenance.isEmpty()) {
@@ -98,7 +120,10 @@ public class NoteService {
       args.addAll(blocked);
     }
     if (!q.isEmpty()) {
-      sql += " AND (LOCATE(?,n.title)>0 OR LOCATE(?,n.content)>0)";
+      sql +=
+          " AND NOT "
+              + NoteWritingProvenance.blockedSql("n")
+              + " AND (LOCATE(?,n.title)>0 OR LOCATE(?,n.content)>0)";
       args.add(q);
       args.add(q);
     }
@@ -119,7 +144,9 @@ public class NoteService {
     sql += " ORDER BY n.updated_at DESC,n.id DESC LIMIT 100";
     var result =
         jdbc.query(
-            sql, (r, n) -> visible(readNote(r, n), provenance.get(r.getLong(1))), args.toArray());
+            sql,
+            (r, n) -> visible(readWritingState(r, n), provenance.get(r.getLong(1))),
+            args.toArray());
     origins.user(actor);
     return result;
   }
@@ -127,7 +154,7 @@ public class NoteService {
   private Note visible(Note n, NoteOriginService.Origin o) {
     if (o == null) return n;
     return o.restricted()
-        ? new Note(n.id(), "来源受限笔记", "", n.version(), true, "CONVERSATION", null)
+        ? new Note(n.id(), "来源受限笔记", "", n.version(), true, "CONVERSATION", null, n.writingBound())
         : withOrigin(n, true);
   }
 
@@ -138,9 +165,10 @@ public class NoteService {
             note.title(),
             note.content(),
             note.version(),
-            false,
+            note.restricted(),
             "CONVERSATION",
-            note.updatedAt())
+            note.updatedAt(),
+            note.writingBound())
         : note;
   }
 
@@ -153,18 +181,39 @@ public class NoteService {
         row.getTimestamp(5).toInstant());
   }
 
+  private static Note readWritingState(java.sql.ResultSet row, int index)
+      throws java.sql.SQLException {
+    if (row.getBoolean(7))
+      return new Note(row.getLong(1), "来源受限笔记", "", row.getLong(4), true, "MANUAL", null, true);
+    if (!row.getBoolean(6)) return readNote(row, index);
+    return new Note(
+        row.getLong(1),
+        row.getString(2),
+        row.getString(3),
+        row.getLong(4),
+        false,
+        "MANUAL",
+        row.getTimestamp(5).toInstant(),
+        true);
+  }
+
   public Note get(String actor, long id) {
     long uid = origins.user(actor);
     var origin = origins.access(actor, id).get(id);
     var rows =
         jdbc.query(
-            "SELECT id,title,content,version,updated_at FROM personal_note WHERE id=? AND"
-                + " owner_id=?"
+            DocumentValiditySql.forWritingNotes()
+                + "SELECT n.id,n.title,n.content,n.version,n.updated_at,"
+                + NoteWritingProvenance.boundSql("n")
+                + ","
+                + NoteWritingProvenance.blockedSql("n")
+                + " FROM personal_note n WHERE n.id=? AND n.owner_id=?"
                 + (origin == null
                     ? " AND NOT EXISTS(SELECT 1 FROM personal_note_origin o WHERE"
-                        + " o.note_id=personal_note.id)"
+                        + " o.note_id=n.id)"
                     : ""),
-            NoteService::readNote,
+            NoteService::readWritingState,
+            uid,
             id,
             uid);
     if (rows.isEmpty()) throw ApiException.hidden();
@@ -173,7 +222,11 @@ public class NoteService {
   }
 
   Note lockForWriting(String actor, long id) {
-    requireOwned(actor, id, true);
+    return lockForWriting(actor, id, List.of());
+  }
+
+  Note lockForWriting(String actor, long id, List<NoteWritingProvenance.Source> sources) {
+    requireOwned(actor, id, sources);
     return get(actor, id);
   }
 
@@ -313,7 +366,7 @@ public class NoteService {
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Note update(String actor, long id, String title, String content, long version) {
-    requireOwned(actor, id, true);
+    requireOwned(actor, id, List.of());
     if (jdbc.update(
             "UPDATE personal_note SET"
                 + " title=?,content=?,version=version+1,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?"
@@ -326,11 +379,13 @@ public class NoteService {
     snapshot(id);
     audit.record(actor, "NOTE_UPDATED", "NOTE", id);
     origins.user(actor);
-    return get(actor, id);
+    var current = get(actor, id);
+    if (current.restricted()) throw ApiException.hidden();
+    return current;
   }
 
   public List<Revision> history(String actor, long id) {
-    requireOwned(actor, id, false);
+    requireOwned(actor, id, List.of());
     return jdbc.query(
         "SELECT version,title,created_at FROM note_revision WHERE note_id=? ORDER BY version DESC"
             + " LIMIT 50",
@@ -340,16 +395,18 @@ public class NoteService {
   }
 
   public Note revision(String actor, long id, long version) {
-    boolean derived = requireOwned(actor, id, false);
+    boolean derived = requireOwned(actor, id, List.of());
     return withOrigin(revisionSnapshot(id, version), derived);
   }
 
   private Note revisionSnapshot(long id, long version) {
     var versions =
         jdbc.query(
-            "SELECT note_id,title,content,version,created_at FROM note_revision WHERE note_id=?"
-                + " AND version=?",
-            NoteService::readNote,
+            "SELECT r.note_id,r.title,r.content,r.version,r.created_at,"
+                + NoteWritingProvenance.boundSql("n")
+                + ",FALSE FROM note_revision r JOIN personal_note n ON n.id=r.note_id"
+                + " WHERE r.note_id=? AND r.version=?",
+            NoteService::readWritingState,
             id,
             version);
     if (versions.isEmpty()) throw ApiException.hidden();
@@ -365,7 +422,7 @@ public class NoteService {
   public Note restore(String actor, long id, long currentVersion, long targetVersion, UUID key) {
     // The note lock serializes restoration, update and deletion. Read the receipt only once the
     // current actor's ownership and live source access have passed.
-    requireOwned(actor, id, true);
+    requireOwned(actor, id, List.of());
     if (key != null) {
       boolean derived = origins.requireReadable(actor, id);
       var matches =
@@ -399,16 +456,20 @@ public class NoteService {
     return restored;
   }
 
-  private boolean requireOwned(String actor, long id, boolean lock) {
-    boolean derived = origins.requireReadable(actor, id);
+  private boolean requireOwned(String actor, long id, List<NoteWritingProvenance.Source> extra) {
+    long uid = origins.user(actor);
     String sql = "SELECT id FROM personal_note WHERE id=? AND owner_id=?";
-    if (!derived)
-      sql +=
-          " AND NOT EXISTS(SELECT 1 FROM personal_note_origin o WHERE o.note_id=personal_note.id)";
-    if (lock) sql += " FOR UPDATE";
-    if (jdbc.query(sql, (row, index) -> row.getLong(1), id, origins.user(actor)).isEmpty()) {
+    if (jdbc.queryForList(sql, Long.class, id, uid).isEmpty()) throw ApiException.hidden();
+    var libraries = writing.lockLibraries(id, extra);
+    if (jdbc.queryForList(sql + " FOR UPDATE", Long.class, id, uid).isEmpty())
       throw ApiException.hidden();
-    }
+    if (!writing.coveredBy(id, extra, libraries)) throw ApiException.conflict();
+    writing.requireReadable(actor, id);
+    boolean derived = origins.requireReadable(actor, id);
+    if (!derived
+        && !jdbc.queryForList(
+                "SELECT note_id FROM personal_note_origin WHERE note_id=?", Long.class, id)
+            .isEmpty()) throw ApiException.hidden();
     return derived;
   }
 

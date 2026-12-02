@@ -4,7 +4,7 @@ import { ApiError, readGeneration, retrievalBody, scopeParams, searchParams } fr
 import type { GenerationEvent } from './protocol'
 import type {
   NoteAttachments, NoteExportFormat, NoteGroup, NoteGroupKind, NoteOrganization, NoteSearch,
-  NoteWritingPreview, NoteWritingRequest,
+  NoteWritingGenerateRequest, NoteWritingPreview, NoteWritingReference, NoteWritingReferenceKey, NoteWritingRequest,
 } from './types'
 import type {
   AccessApplication, AccessTarget, Citation, Conversation, ConversationDetail, DocumentSummary, GenerationRecord, Library,
@@ -242,10 +242,12 @@ export const client = {
   saveNote: (id: number, note: Pick<Note, 'title' | 'content' | 'version'>, signal?: AbortSignal) =>
     api<Note>(`/notes/${id}`, { ...json('PUT', note), signal }),
   noteWritingAvailability: (id: number, signal: AbortSignal) =>
-    api<{ available: boolean; reason?: string }>(`/notes/${id}/writing/availability`, { signal }),
+    api<{ available: boolean; reason?: string; referencesAllowed?: boolean }>(`/notes/${id}/writing/availability`, { signal }),
+  noteWritingReference: (id: number, { documentId, version }: NoteWritingReferenceKey, signal: AbortSignal) =>
+    api<NoteWritingReference>(`/notes/${id}/writing/references?documentId=${documentId}&version=${version}`, { signal }),
   preflightNoteWriting: (id: number, value: NoteWritingRequest, signal: AbortSignal) =>
     api<NoteWritingRequest & { characters: number }>(`/notes/${id}/writing/preflight`, { ...json('POST', value), signal }),
-  generateNoteWriting: (id: number, value: NoteWritingRequest, requestId: string, signal: AbortSignal) =>
+  generateNoteWriting: (id: number, value: NoteWritingGenerateRequest, requestId: string, signal: AbortSignal) =>
     api<NoteWritingPreview>(`/notes/${id}/writing/generate`, { ...json('POST', { ...value, requestId }), signal }),
   applyNoteWriting: (id: number, candidateId: string, signal: AbortSignal) =>
     api<{ version: number }>(`/notes/${id}/writing/apply`, { ...json('POST', { candidateId }), signal }),

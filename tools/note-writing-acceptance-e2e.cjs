@@ -1,4 +1,4 @@
-// node tools/note-writing-acceptance-e2e.cjs 047-01|047-02|047-03
+// node tools/note-writing-acceptance-e2e.cjs 047-01|047-02|047-03 [--with-references]
 // Starts an isolated Java/H2 API, HTTP model protocol fixture and Edge on random loopback ports.
 // Uses synthetic text only. The configured writing adapter makes real HTTP requests to the fixture.
 const assert = require('node:assert/strict');
@@ -15,8 +15,10 @@ const root = path.resolve(__dirname, '..');
 const local = path.join(root, '.local');
 const selected = process.argv[2];
 assert(/^047-0[123]$/.test(selected || ''), 'Choose an original TC-047 case');
+const withReferences = process.argv[3] === '--with-references';
+const round = withReferences ? 146 : 145;
 const caseId = 'TC-' + selected;
-const run = fs.mkdtempSync(path.join(local, 'round145-' + selected + '-'));
+const run = fs.mkdtempSync(path.join(local, 'round' + round + '-' + selected + '-'));
 const playwright = process.env.PLAYWRIGHT_MODULE || path.join(
   fs.readFileSync(path.join(local, 'p5-current-acceptance-path.txt'), 'utf8').trim(),
   'node_modules/playwright',
@@ -53,8 +55,11 @@ function deferred() {
   return { promise, resolve };
 }
 
-function expectModel(operation, expectedText, { mode = 'success', result = proposed, targetLanguage } = {}) {
-  const planned = { operation, expectedText, mode, result, targetLanguage, seen: deferred(), release: deferred() };
+function expectModel(operation, expectedText, {
+  mode = 'success', result = proposed, targetLanguage, references = [],
+} = {}) {
+  const planned = { operation, expectedText, mode, result, targetLanguage, references,
+    seen: deferred(), release: deferred() };
   modelPlans.push(planned);
   return planned;
 }
@@ -94,9 +99,11 @@ async function modelRequest(incoming, outgoing) {
     assert.deepEqual(JSON.parse(payload.messages[1].content), {
       operation: action.operation, selection: action.expectedText,
       ...(action.targetLanguage ? { targetLanguage: action.targetLanguage } : {}),
+      ...(action.references.length ? { references: action.references.map(excerpt => ({ excerpt })) } : {}),
     });
     modelCalls.push({
       operation: action.operation, selectionSha256: digest(action.expectedText), mode: action.mode,
+      ...(action.references.length ? { referenceSha256: action.references.map(digest) } : {}),
     });
     action.seen.resolve(true);
 
@@ -166,6 +173,7 @@ async function startApi() {
       KNOWLEDGE_WRITING_API_KEY: fixtureKey,
       KNOWLEDGE_WRITING_MONTHLY_CALL_LIMIT: selected === '047-02' ? '2' : '100',
       KNOWLEDGE_WRITING_TIMEOUT_SECONDS: selected === '047-02' ? '2' : '15',
+      ...(withReferences ? { KNOWLEDGE_WRITING_APPROVED_LIBRARY_IDS: '1' } : {}),
     },
   });
   java.on('error', error => { launchError = error; });
@@ -542,10 +550,18 @@ async function main() {
   await startApi();
   const admin = await login('round145_admin', bootstrap);
   baseline = await call(admin, 'get', '/admin/round145/baseline');
-  assert.deepEqual(baseline, { schema: 90, notes: 0, users: 1, libraries: 0, writingCalls: 0 });
+  assert.deepEqual(baseline, { schema: withReferences ? 91 : 90, notes: 0, users: 1, libraries: 0, writingCalls: 0 });
   const owner = await account(admin, 'round145_owner');
   await startBrowser();
-  if (selected === '047-01') {
+  if (withReferences) {
+    const { verifyReferences } = require('./note-writing-reference-acceptance-e2e.cjs');
+    details = await verifyReferences(selected, {
+      admin, owner, account, call, hit, createNote, selectionRequest, notePath, writing,
+      expectModel, waitSeen, openEditor, openWriting, browserResponse, generate, fingerprint: fingerprints,
+      ledger, screenshot, body, button, normalized, record, assertNoStore, digest,
+      noteTitle, prefix, selection, suffix, proposed, modelCalls,
+    });
+  } else if (selected === '047-01') {
     const peer = await account(admin, 'round145_peer');
     details = await normal(admin, owner, peer);
   } else if (selected === '047-02') {
@@ -586,13 +602,13 @@ main().catch(error => {
     failure ??= tidy(error);
   }
   const result = {
-    round: 145,
+    round,
     recordedAt: new Date().toISOString(),
     status: failure ? 'failed' : 'passed',
     case: {
       id: caseId, status: failure ? 'failed' : 'partial',
       actual: checks.map(check => check.name).join('。'),
-      unmet: ['带授权参考资料的写作和真实获批模型仍待验收'],
+      unmet: [withReferences ? '真实获批写作模型仍待联调' : '带授权参考资料的写作和真实获批模型仍待验收'],
     },
     environment: {
       database: 'isolated H2 MySQL mode', schema: baseline?.schema, initialEmptyBaseline: Boolean(baseline),
@@ -602,7 +618,8 @@ main().catch(error => {
     syntheticOnly: true, realLanguageModel: false, languageGenerations: 0,
     checks, browserErrors, fixtureErrors, screenshots, requests, modelCalls, details, error: failure,
   };
-  const destination = path.join(root, 'docs/evidence', 'note-writing-acceptance-' + selected + '-summary.json');
+  const series = withReferences ? 'note-writing-reference-acceptance-' : 'note-writing-acceptance-';
+  const destination = path.join(root, 'docs/evidence', series + selected + '-summary.json');
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.writeFileSync(destination, JSON.stringify(result, null, 2) + '\n');
   console.log('EVIDENCE ' + path.relative(root, destination));

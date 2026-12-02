@@ -1,9 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Feedback, Modal } from './WorkspaceParts'
 import { aborted, client, denied, problem } from './data/api'
 import { ApiError } from './data/protocol'
-import type { Note, NoteWritingLanguage, NoteWritingOperation, NoteWritingPreview, NoteWritingRange } from './data/types'
+import type {
+  Note, NoteWritingLanguage, NoteWritingOperation, NoteWritingPreview, NoteWritingRange,
+  NoteWritingReference, NoteWritingReferenceKey,
+} from './data/types'
 import './NoteWriting.css'
 
 export type SavedNoteSelection = NoteWritingRange & { text: string }
@@ -52,6 +55,81 @@ function deadline(signal: AbortSignal, milliseconds: number) {
 
 type ApplyAttempt = { candidateId: string; unchanged: boolean; version?: number }
 type WritingPhase = 'generating' | 'applying'
+type ReferenceSlot = { key: NoteWritingReferenceKey; preview?: NoteWritingReference; checking: boolean }
+const maxReferences = 3
+const referenceUnavailable = '参考资料已变更或不可用，请移除后重新选择。'
+
+function WritingReferencePicker({ noteId, slots, allowed, working, onAdd, onRemove }: {
+  noteId: number
+  slots: ReferenceSlot[]
+  allowed: boolean
+  working: boolean
+  onAdd: (reference: NoteWritingReferenceKey) => void
+  onRemove: (documentId: number) => void
+}) {
+  const [term, setTerm] = useState('')
+  const [settled, setSettled] = useState('')
+  const [composing, setComposing] = useState(false)
+  const inputId = useId()
+  const keyword = term.trim()
+  const canSearch = allowed && !working && slots.length < maxReferences
+  const query = canSearch && keyword === settled && !composing ? settled : ''
+  const search = useQuery({
+    queryKey: ['note-writing-reference-search', noteId, query],
+    queryFn: ({ signal }) => client.quickSearch(query, [], deadline(signal, 8_000)),
+    enabled: !!query, refetchInterval: 5_000, retry: false, gcTime: 0,
+  })
+  const results = query && search.isFetchedAfterMount && !search.isError ? search.data?.items : undefined
+
+  useEffect(() => {
+    if (!canSearch || !keyword || composing) return
+    const timer = setTimeout(() => setSettled(keyword), 250)
+    return () => clearTimeout(timer)
+  }, [canSearch, keyword, composing])
+
+  return <section className="note-writing-references" aria-label="参考资料（可选）">
+    <h3>参考资料（可选）</h3>
+    {slots.length > 0 && <div role="region" aria-label="参考资料预览">
+      <ul className="note-writing-reference-list">
+        {slots.map(({ key, preview, checking }) => <li key={key.documentId}>
+          <div className="note-writing-reference-row">
+            {preview ? <span><strong>{preview.title}</strong><small>版本 {preview.version}</small></span>
+              : <span>{checking ? '正在核对资料…' : '参考资料不可用'}</span>}
+            <button type="button" className="back-link" disabled={working}
+              aria-label={preview ? `移除参考资料：${preview.title}` : '移除参考资料'}
+              onClick={() => onRemove(key.documentId)}>移除</button>
+          </div>
+          {preview && <p className="note-writing-reference-excerpt" tabIndex={0}>{preview.excerpt}</p>}
+        </li>)}
+      </ul>
+    </div>}
+    {allowed && <div className="note-writing-reference-field">
+      <label htmlFor={inputId}>搜索参考资料</label>
+      <input id={inputId} type="search" value={term} maxLength={256} disabled={!canSearch}
+        placeholder={slots.length >= maxReferences ? '已添加 3 份资料' : '输入资料标题或关键词'}
+        onChange={event => setTerm(event.target.value)}
+        onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
+    </div>}
+    {canSearch && keyword && !composing && (!query || search.isPending) && <Feedback loading="正在搜索资料…" />}
+    {query && search.isError && <Feedback error={problem(search.error)} retry={() => void search.refetch()} />}
+    {results?.length === 0 && <p className="updated">没有匹配的资料。</p>}
+    {results && results.length > 0 && <ul className="note-writing-reference-results" aria-label="参考资料搜索结果">
+      {results.map(item => {
+        const added = slots.some(slot => slot.key.documentId === item.id)
+        return <li key={item.id} className="note-writing-reference-row">
+          <span><strong>{item.title}</strong><small>{item.filename}</small></span>
+          <button type="button" className="back-link" disabled={added}
+            aria-label={added ? `已添加：${item.title}` : `添加参考资料：${item.title}`}
+            onClick={() => {
+              onAdd({ documentId: item.id, version: item.version })
+              setTerm('')
+              setSettled('')
+            }}>{added ? '已添加' : '添加'}</button>
+        </li>
+      })}
+    </ul>}
+  </section>
+}
 
 export function NoteWriting({ noteId, selection, current, clean, onClose, onRefresh, onApplied }: {
   noteId: number
@@ -70,9 +148,12 @@ export function NoteWriting({ noteId, selection, current, clean, onClose, onRefr
   const [failure, setFailure] = useState('')
   const [stale, setStale] = useState(false)
   const [expired, setExpired] = useState(false)
+  const [references, setReferences] = useState<NoteWritingReferenceKey[]>([])
   const operationId = useId()
   const languageId = useId()
+  const cache = useQueryClient()
   const active = useRef<{ controller: AbortController; phase: WritingPhase }>(null)
+  const suggestion = useRef<HTMLElement>(null)
   const availability = useQuery({
     queryKey: ['note-writing-availability', noteId],
     queryFn: ({ signal }) => client.noteWritingAvailability(noteId, deadline(signal, 8_000)),
@@ -80,33 +161,85 @@ export function NoteWriting({ noteId, selection, current, clean, onClose, onRefr
   })
   const allowed = availability.isFetchedAfterMount && !availability.isError && availability.data?.available === true
   const stillCurrent = current && !stale
-  const candidate = allowed && stillCurrent && !expired ? preview : undefined
+  const referencesAllowed = allowed && stillCurrent && availability.data?.referencesAllowed === true
+  const referenceQueryKey = ['note-writing-reference', noteId, operationId] as const
+  const referenceReads = useQueries({
+    queries: references.map(key => ({
+      queryKey: [...referenceQueryKey, key.documentId, key.version],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const result = await client.noteWritingReference(noteId, key, deadline(signal, 5_000))
+        if (result?.documentId !== key.documentId || result.version !== key.version ||
+          typeof result.title !== 'string' || typeof result.excerpt !== 'string' || !result.excerpt.trim()) {
+          throw new Error(referenceUnavailable)
+        }
+        return result
+      },
+      enabled: referencesAllowed, refetchInterval: 5_000, refetchOnMount: 'always' as const, retry: false, gcTime: 0,
+    })),
+  })
+  const slots: ReferenceSlot[] = references.map((key, index) => {
+    const read = referenceReads[index]
+    return {
+      key,
+      preview: referencesAllowed && read.isFetchedAfterMount && !read.isError ? read.data : undefined,
+      checking: referencesAllowed && !read.isFetchedAfterMount && !read.isError,
+    }
+  })
+  const referencesReady = slots.every(slot => slot.preview != null)
+  const referenceIssue = slots.some(slot => !slot.preview && !slot.checking)
+  const candidate = allowed && stillCurrent && referencesReady && !expired ? preview : undefined
+  const canGenerate = allowed && stillCurrent && !attempt
   const availableMessage = availability.data?.reason || '当前笔记的 AI 写作不可用。'
 
   useEffect(() => () => active.current?.controller.abort(), [])
   useEffect(() => {
-    if (stillCurrent && (allowed || !availability.isFetchedAfterMount)) return
+    if (stillCurrent && referencesReady && (allowed || !availability.isFetchedAfterMount)) return
     if (active.current?.phase === 'generating') active.current.controller.abort()
     setPreview(undefined)
-  }, [allowed, availability.isFetchedAfterMount, stillCurrent])
+  }, [allowed, availability.isFetchedAfterMount, referencesReady, stillCurrent])
   useEffect(() => {
     if (!preview) return
     const timer = window.setTimeout(() => setExpired(true), Math.max(0, Date.parse(preview.expiresAt) - Date.now()))
     return () => window.clearTimeout(timer)
   }, [preview])
+  useEffect(() => {
+    suggestion.current?.scrollIntoView({ block: 'nearest' })
+  }, [candidate?.candidateId])
 
-  function changeOperation(value: NoteWritingOperation) {
-    setOperation(value)
+  function clearPreview() {
     setPreview(undefined)
     setExpired(false)
     setFailure('')
   }
 
+  function changeOperation(value: NoteWritingOperation) {
+    setOperation(value)
+    clearPreview()
+  }
+
+  function addReference(key: NoteWritingReferenceKey) {
+    if (!referencesAllowed || active.current || references.length >= maxReferences ||
+      references.some(reference => reference.documentId === key.documentId)) return
+    setReferences([...references, key])
+    clearPreview()
+  }
+
+  function removeReference(documentId: number) {
+    if (active.current) return
+    setReferences(references.filter(reference => reference.documentId !== documentId))
+    clearPreview()
+  }
+
   function handleError(error: unknown) {
+    if (references.length > 0 && (denied(error) || error instanceof ApiError && error.status === 409)) {
+      setPreview(undefined)
+      void cache.invalidateQueries({ queryKey: referenceQueryKey })
+    }
     if (error instanceof ApiError && error.status === 409) {
       setStale(true)
       setPreview(undefined)
-      setFailure('笔记或选区已变化。请关闭窗口并重新选择文字。')
+      setFailure(references.length > 0 ? '笔记、选区或参考资料已变化。请关闭窗口并重新选择。'
+        : '笔记或选区已变化。请关闭窗口并重新选择文字。')
       onRefresh()
       return
     }
@@ -120,7 +253,7 @@ export function NoteWriting({ noteId, selection, current, clean, onClose, onRefr
   }
 
   async function generate() {
-    if (!stillCurrent || !allowed || active.current || attempt) return
+    if (!stillCurrent || !allowed || !referencesReady || active.current || attempt) return
     const controller = new AbortController()
     active.current = { controller, phase: 'generating' }
     setPhase('generating')
@@ -138,7 +271,8 @@ export function NoteWriting({ noteId, selection, current, clean, onClose, onRefr
         throw new Error('无法核对已保存选区，请重新选择文字。')
       }
       requested = true
-      const result = await client.generateNoteWriting(noteId, command, crypto.randomUUID(), deadline(controller.signal, 45_000))
+      const value = references.length > 0 ? { ...command, references } : command
+      const result = await client.generateNoteWriting(noteId, value, crypto.randomUUID(), deadline(controller.signal, 45_000))
       controller.signal.throwIfAborted()
       if (result?.version !== version || result.startUtf16 !== startUtf16 || result.endUtf16 !== endUtf16 ||
           typeof result.candidateId !== 'string' || !result.candidateId ||
@@ -159,7 +293,7 @@ export function NoteWriting({ noteId, selection, current, clean, onClose, onRefr
   }
 
   async function apply(next: ApplyAttempt) {
-    if (active.current || next.version == null && (!clean || !allowed)) return
+    if (active.current || next.version == null && (!clean || !allowed || !referencesReady)) return
     const controller = new AbortController()
     active.current = { controller, phase: 'applying' }
     setPhase('applying')
@@ -201,7 +335,7 @@ export function NoteWriting({ noteId, selection, current, clean, onClose, onRefr
       {!availability.isFetchedAfterMount && !availability.isError && <Feedback loading="正在核对写作权限…" />}
       {availability.isFetchedAfterMount && !availability.isError && !allowed && <Feedback error={availableMessage} />}
       {!stillCurrent && !attempt && !failure && <Feedback error="笔记已变化。请关闭窗口并重新选择文字。" />}
-      {allowed && stillCurrent && !attempt && <>
+      {canGenerate && <>
         <div className="note-writing-options">
           <div>
             <label htmlFor={operationId}>写作操作</label>
@@ -218,23 +352,34 @@ export function NoteWriting({ noteId, selection, current, clean, onClose, onRefr
             </select>
           </div>}
         </div>
+        {(referencesAllowed || slots.length > 0) && <WritingReferencePicker noteId={noteId} slots={slots}
+          allowed={referencesAllowed} working={phase != null} onAdd={addReference} onRemove={removeReference} />}
         <div className={candidate ? 'note-writing-compare with-preview' : 'note-writing-compare'}>
           <section aria-label="原选区"><h3>原选区</h3><pre tabIndex={0}>{selection.text}</pre></section>
-          {candidate && <section aria-label="生成建议"><h3>生成建议</h3><pre tabIndex={0}>{candidate.result}</pre></section>}
+          {candidate && <section ref={suggestion} aria-label="生成建议"><h3>生成建议</h3><pre tabIndex={0}>{candidate.result}</pre></section>}
         </div>
-        <p className="updated">{candidate ? '确认后替换原选区并保存。' : '生成时只向获准的写作模型发送已保存的选区。'}</p>
         {expired && !candidate && <p className="updated" role="status">建议已过期，可以重新生成。</p>}
+      </>}
+      {(failure || referenceIssue) && <Feedback error={failure || referenceUnavailable} />}
+    </div>
+    {(canGenerate || attempt) && <div className="note-writing-actions">
+      {canGenerate && <>
+        <p className="updated">{candidate
+          ? references.length > 0 ? '确认后替换原选区并保存，笔记将继续核对来源权限。' : '确认后替换原选区并保存。'
+          : references.length > 0 ? '生成时将已保存的选区与所选资料片段发送给获准的写作模型。'
+          : '生成时只向获准的写作模型发送已保存的选区。'}</p>
         <div className="contribution-actions">
-          <button type="button" className={candidate ? 'back-link' : 'primary-button'} disabled={phase != null}
+          <button type="button" className={candidate ? 'back-link' : 'primary-button'} disabled={phase != null || !referencesReady}
             onClick={() => void generate()}>{phase === 'generating' ? '正在生成…' : candidate ? '重新生成' : '生成建议'}</button>
           {candidate && <button type="button" className="primary-button" disabled={phase != null}
             onClick={() => void apply({ candidateId: candidate.candidateId, unchanged: candidate.result === selection.text })}>
             {phase === 'applying' ? '正在替换…' : '确认替换'}</button>}
         </div>
       </>}
-      {attempt && <button type="button" className="primary-button" disabled={phase != null || attempt.version == null && (!allowed || !clean)}
-        onClick={() => void apply(attempt)}>核对替换结果</button>}
-      {failure && <Feedback error={failure} />}
-    </div>
+      {attempt && <div className="contribution-actions">
+        <button type="button" className="primary-button" disabled={phase != null || attempt.version == null && (!allowed || !clean || !referencesReady)}
+          onClick={() => void apply(attempt)}>核对替换结果</button>
+      </div>}
+    </div>}
   </Modal>
 }

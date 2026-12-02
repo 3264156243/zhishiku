@@ -51,8 +51,8 @@ export function NotesPanel({ notes, noteId, accountId, onSelect, status, unsaved
   const retained = lostAccess ? undefined : detail.data
   const verified = !detail.isError && detail.isFetchedAfterMount
   useEffect(() => {
-    if (noteId != null && (lostAccess || retained?.restricted)) clearNoteDraft(accountId, noteId)
-  }, [accountId, noteId, lostAccess, retained?.restricted])
+    if (noteId != null && (lostAccess || retained?.restricted || retained?.writingBound)) clearNoteDraft(accountId, noteId)
+  }, [accountId, noteId, lostAccess, retained?.restricted, retained?.writingBound])
 
   async function create() {
     if (locked.current) return
@@ -145,6 +145,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   const checkedRecovery = useRef(false)
   const dirty = differs(draft, base)
   const manual = initial.origin === 'MANUAL'
+  const writingBound = initial.writingBound || base.writingBound
   const canShow = verified && !revalidating
   useEffect(() => {
     if (!canShow || offline) {
@@ -176,17 +177,20 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
     }
   }, [])
   useEffect(() => {
-    if (!canShow || checkedRecovery.current) return
-    checkedRecovery.current = true
-    if (!manual) {
+    if (!canShow) return
+    if (!manual || writingBound) {
       clearNoteDraft(accountId, id)
+      setRecovery(undefined)
+      setStored(false)
       return
     }
+    if (checkedRecovery.current) return
+    checkedRecovery.current = true
     const saved = readNoteDraft(accountId, id)
     if (!saved) return
     if (differs(saved, initial)) setRecovery(saved)
     else clearNoteDraft(accountId, id)
-  }, [accountId, id, initial, canShow, manual])
+  }, [accountId, id, initial, canShow, manual, writingBound])
   useEffect(() => {
     if (canShow && sentVersion != null) submissionRecords.current?.focus()
   }, [sentVersion, canShow])
@@ -216,7 +220,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   })
 
   function persist(next: Draft, saved: Note) {
-    if (!manual || !canShow) return
+    if (!manual || !canShow || writingBound || saved.writingBound) return
     const unsynced = differs(next, saved)
     if (!unsynced) clearNoteDraft(accountId, id)
     const kept = unsynced && writeNoteDraft(accountId, id, { ...next, baseVersion: draftVersion.current })
@@ -349,7 +353,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
   }
 
   async function startSubmission() {
-    if (!canShow || offline || recovery || pendingRestore || busy.current || composition.current || conflicted || submissionCheck.current) return
+    if (!canShow || writingBound || offline || recovery || pendingRestore || busy.current || composition.current || conflicted || submissionCheck.current) return
     const controller = new AbortController()
     submissionCheck.current = controller
     setPreparing(true)
@@ -359,7 +363,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
       const saved = await save()
       if (!saved || controller.signal.aborted) return
       const current = await client.getNote(id, AbortSignal.any([controller.signal, deadline()]))
-      if (current.restricted) cache.setQueryData(noteKey(id), current)
+      if (current.restricted || current.writingBound) cache.setQueryData(noteKey(id), current)
       else if (current.version !== saved.version) submissionConflict(current)
       else if (differs(latest.current, current)) setSubmissionError('请先保存当前变更，再提交入库。')
       else setSubmission(current)
@@ -462,6 +466,7 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
                 : dirty || composing ? '有未保存变更' : '已保存 · V' + base.version}</span>
         <div className="note-saved-metadata">
           <span>仅自己可见</span>
+          {writingBound && <span>写作参考资料受来源权限约束</span>}
           {savedAt && <span>上次保存 <time dateTime={savedAt}>{new Date(savedAt).toLocaleString('zh-CN')}</time></span>}
         </div>
       </div>
@@ -469,9 +474,9 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
         <button type="button" className="back-link" disabled={saving || editorBlocked || offline || composing || conflicted || !dirty} onClick={() => void save()}>
           <Save size={16} />立即保存
         </button>
-        <button type="button" className="back-link" disabled={saving || editorBlocked || offline || composing || conflicted} onClick={() => void startSubmission()}>
+        {!writingBound && <button type="button" className="back-link" disabled={saving || editorBlocked || offline || composing || conflicted} onClick={() => void startSubmission()}>
           <Send size={16} />{preparing ? '正在核对版本…' : '提交入库'}
-        </button>
+        </button>}
         <button type="button" className="back-link" disabled={!canShow || offline || editorBlocked}
           onClick={() => setFilingOpen(true)}><FolderOpen size={16} />整理分类</button>
         <button type="button" className="back-link" disabled={!canShow || offline || editorBlocked}
@@ -529,12 +534,12 @@ function NoteEditor({ initial, verified, accountId, unsaved, recoverable, read, 
       <div className="note-text">{preview}</div>
     </details>
     {initial.origin === 'CONVERSATION' && <NoteSources id={id} verified={canShow} citation={citation} />}
-    <section className="upload-box" aria-label="笔记入库">
+    {!writingBound && <section className="upload-box" aria-label="笔记入库">
       <button ref={submissionRecords} type="button" className="back-link" aria-expanded={submissionHistory} onClick={() => setSubmissionHistory(open => !open)}>入库记录</button>
       {sentVersion != null && <p className="updated" role="status">笔记 V{sentVersion} 的送审已登记，可在下方查看处理状态。</p>}
       {submissionHistory && canShow && <NoteSubmissionHistory id={id} read={read} />}
-    </section>
-    {submission && canShow && <NoteSubmissionForm saved={submission} onClose={() => setSubmission(undefined)}
+    </section>}
+    {submission && canShow && !writingBound && <NoteSubmissionForm saved={submission} onClose={() => setSubmission(undefined)}
       onChanged={submissionConflict} onRestricted={current => cache.setQueryData(noteKey(id), current)}
       onSent={version => { setSubmission(undefined); setSentVersion(version); setSubmissionHistory(true) }} />}
     <div className="note-history">

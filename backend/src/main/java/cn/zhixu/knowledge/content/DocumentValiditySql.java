@@ -11,6 +11,13 @@ public final class DocumentValiditySql {
     return cte(" AND root_document.id=?");
   }
 
+  /** Limits replacement traversal to writing dependencies on this owner's notes. */
+  public static String forWritingNotes() {
+    return cte(
+        " AND EXISTS (SELECT 1 FROM note_writing_source ws JOIN personal_note pn ON"
+            + " pn.id=ws.note_id WHERE ws.document_id=root_document.id AND pn.owner_id=?)");
+  }
+
   public static String forLibraries(int count) {
     if (count < 1)
       throw new IllegalArgumentException("At least one authorized library is required");

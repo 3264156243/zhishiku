@@ -9,6 +9,7 @@ import cn.zhixu.knowledge.model.ModelLedgerDatabase;
 import java.time.Clock;
 import java.time.YearMonth;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
@@ -75,7 +76,9 @@ public class NoteWritingModelService {
       UUID requestId,
       NoteWritingSelection.Operation operation,
       String targetLanguage,
-      String selection) {
+      String selection,
+      List<String> references,
+      Runnable revalidate) {
     if (TransactionSynchronizationManager.isActualTransactionActive())
       throw new IllegalStateException("Writing generation must run outside the note transaction");
     var account = approvedAccount(actor);
@@ -86,7 +89,8 @@ public class NoteWritingModelService {
       NoteWritingProvider.Completion completion;
       try {
         requireUnchanged(account);
-        completion = provider.complete(callId, operation, targetLanguage, selection);
+        revalidate.run();
+        completion = provider.complete(callId, operation, targetLanguage, selection, references);
       } catch (RuntimeException failure) {
         var usage = failure instanceof NoteWritingProvider.Failure failed ? failed.usage() : null;
         finish(account.username(), callId, "FAILED", usage);

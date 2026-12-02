@@ -84,6 +84,18 @@ public class Round145EvidenceFixture {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rows);
   }
 
+  @GetMapping("/api/admin/round146/sources/{id}")
+  public ResponseEntity<List<Map<String, Object>>> writingSources(
+      Principal actor, @PathVariable long id) throws Exception {
+    guard(actor);
+    var rows =
+        jdbc.queryForList(
+            "SELECT library_id,document_id,document_version FROM note_writing_source"
+                + " WHERE note_id=? ORDER BY library_id,document_id,document_version",
+            id);
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rows);
+  }
+
   private void guard(Principal actor) throws Exception {
     try (var connection = jdbc.getDataSource().getConnection()) {
       String database = connection.getMetaData().getURL().split(";", 2)[0];

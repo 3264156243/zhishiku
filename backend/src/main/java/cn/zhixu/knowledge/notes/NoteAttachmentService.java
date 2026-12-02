@@ -71,6 +71,7 @@ public class NoteAttachmentService {
   private final JdbcTemplate jdbc;
   private final ContentRepository content;
   private final NoteOriginService origins;
+  private final NoteWritingProvenance writing;
   private final GovernanceService governance;
   private final RevisionService revisions;
   private final AuditService audit;
@@ -80,6 +81,7 @@ public class NoteAttachmentService {
       JdbcTemplate jdbc,
       ContentRepository content,
       NoteOriginService origins,
+      NoteWritingProvenance writing,
       GovernanceService governance,
       RevisionService revisions,
       AuditService audit,
@@ -87,6 +89,7 @@ public class NoteAttachmentService {
     this.jdbc = jdbc;
     this.content = content;
     this.origins = origins;
+    this.writing = writing;
     this.governance = governance;
     this.revisions = revisions;
     this.audit = audit;
@@ -164,6 +167,7 @@ public class NoteAttachmentService {
     DownloadTarget checked =
         (filename, length) -> {
           origins.requireReadable(actor, note);
+          writing.requireReadable(actor, note);
           if (!source.equals(requireDownload(locked.userId(), reference))
               || length != source.attachment().byteSize()) throw ApiException.conflict();
           return target.begin(source.attachment().filename(), length);
@@ -213,6 +217,7 @@ public class NoteAttachmentService {
     // The first query may race an attachment added in another library. Do not lock out of order.
     if (!libraries.containsAll(sourceLibraries(note, extraDocument))) throw ApiException.conflict();
     origins.requireReadable(actor, note);
+    writing.requireReadable(actor, note);
     long version = versions.getFirst();
     if (expectedVersion != null && expectedVersion != version) throw ApiException.conflict();
     return new LockedNote(user, version, references(note));
@@ -233,10 +238,14 @@ public class NoteAttachmentService {
         WITH candidate_document AS (
           SELECT document_id FROM personal_note_attachment WHERE note_id=?
           UNION
+          SELECT document_id FROM note_writing_source WHERE note_id=?
+          UNION
           SELECT id FROM knowledge_document WHERE id=?
         )
         SELECT l.id FROM knowledge_library l WHERE l.id IN (
           SELECT library_id FROM personal_note_origin WHERE note_id=?
+          UNION
+          SELECT library_id FROM note_writing_source WHERE note_id=?
           UNION
           SELECT d.library_id FROM knowledge_document d
           JOIN candidate_document x ON x.document_id=d.id
@@ -250,7 +259,9 @@ public class NoteAttachmentService {
         """,
         Long.class,
         note,
+        note,
         extraDocument,
+        note,
         note);
   }
 

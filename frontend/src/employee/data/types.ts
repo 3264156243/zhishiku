@@ -52,6 +52,7 @@ export interface Note {
   restricted?: boolean
   updatedAt?: string
   origin?: string
+  writingBound?: boolean
 }
 
 export type NoteGroupKind = 'FOLDER' | 'TAG'
@@ -84,6 +85,9 @@ export type NoteWritingRequest = NoteWritingRange & {
   operation: NoteWritingOperation
   targetLanguage?: NoteWritingLanguage
 }
+export type NoteWritingReferenceKey = { documentId: number; version: number }
+export type NoteWritingReference = NoteWritingReferenceKey & { title: string; excerpt: string }
+export type NoteWritingGenerateRequest = NoteWritingRequest & { references?: NoteWritingReferenceKey[] }
 export type NoteWritingPreview = NoteWritingRange & { candidateId: string; result: string; expiresAt: string }
 
 export interface NoteOrigin {

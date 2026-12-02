@@ -1,11 +1,14 @@
 package cn.zhixu.knowledge.web;
 
 import cn.zhixu.knowledge.common.ApiException;
+import cn.zhixu.knowledge.notes.NoteWritingReferences;
 import cn.zhixu.knowledge.notes.NoteWritingSelection;
 import cn.zhixu.knowledge.notes.NoteWritingSelection.Operation;
 import cn.zhixu.knowledge.notes.NoteWritingService;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.security.Principal;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -18,7 +21,14 @@ public class NoteWritingController {
   private static final Set<String> FIELDS =
       Set.of("version", "startUtf16", "endUtf16", "operation", "targetLanguage");
   private static final Set<String> GENERATION_FIELDS =
-      Set.of("version", "startUtf16", "endUtf16", "operation", "targetLanguage", "requestId");
+      Set.of(
+          "version",
+          "startUtf16",
+          "endUtf16",
+          "operation",
+          "targetLanguage",
+          "requestId",
+          "references");
 
   private record Range(long version, int start, int end, Operation operation, String language) {}
 
@@ -34,6 +44,17 @@ public class NoteWritingController {
   public ResponseEntity<NoteWritingService.Availability> availability(
       Principal actor, @PathVariable long id) {
     return privateResponse(writing.availability(actor.getName(), id));
+  }
+
+  @GetMapping("/references")
+  public ResponseEntity<NoteWritingReferences.Preview> references(
+      Principal actor,
+      @PathVariable long id,
+      @RequestParam long documentId,
+      @RequestParam long version) {
+    return privateResponse(
+        writing.reference(
+            actor.getName(), id, new NoteWritingReferences.Request(documentId, version)));
   }
 
   @PostMapping("/preflight")
@@ -56,6 +77,7 @@ public class NoteWritingController {
       Principal actor, @PathVariable long id, @RequestBody JsonNode request) {
     var range = readRange(request, GENERATION_FIELDS);
     UUID key = uuid(request, "requestId");
+    var references = readReferences(request);
     return privateResponse(
         writing.generate(
             actor.getName(),
@@ -65,7 +87,24 @@ public class NoteWritingController {
             range.end(),
             range.operation(),
             range.language(),
-            key));
+            key,
+            references));
+  }
+
+  private static List<NoteWritingReferences.Request> readReferences(JsonNode request) {
+    var node = request.path("references");
+    if (node.isMissingNode()) return List.of();
+    if (!node.isArray() || node.size() > NoteWritingReferences.MAX_REFERENCES)
+      throw new ApiException(400, "最多提供三份参考资料的编号和版本");
+    var result = new ArrayList<NoteWritingReferences.Request>();
+    for (var entry : node) {
+      if (!entry.isObject() || entry.size() != 2) throw new ApiException(400, "参考资料只接受编号和版本");
+      result.add(
+          new NoteWritingReferences.Request(
+              number(entry, "documentId", Long.MAX_VALUE),
+              number(entry, "version", Long.MAX_VALUE)));
+    }
+    return List.copyOf(result);
   }
 
   @PostMapping("/apply")

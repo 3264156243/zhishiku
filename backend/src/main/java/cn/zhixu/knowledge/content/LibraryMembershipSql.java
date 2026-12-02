@@ -62,7 +62,7 @@ public final class LibraryMembershipSql {
               INDIRECT_GRANTS);
 
   // Fixed internal expressions only. The same READ sources protect derived provenance.
-  static String exists(String library, String user) {
+  public static String exists(String library, String user) {
     return """
     (EXISTS (SELECT 1 FROM library_member member_grant JOIN app_user member_user ON member_user.id=member_grant.user_id
        JOIN knowledge_library member_library ON member_library.id=member_grant.library_id

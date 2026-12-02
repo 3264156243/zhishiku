@@ -124,6 +124,7 @@ public class NoteSubmissionService {
     if (versions.getFirst() != version) throw ApiException.conflict();
     var note = notes.get(actor, noteId);
     if (note.restricted()) throw ApiException.hidden();
+    if (note.writingBound()) throw new ApiException(409, "含写作参考资料的笔记暂不支持提交入库");
     var origin = origins.detail(actor, noteId);
     var previous =
         jdbc.query(
@@ -231,6 +232,7 @@ public class NoteSubmissionService {
     var current = notes.get(actor, note);
     if (current.restricted()) throw ApiException.hidden();
     if (current.version() != version) throw ApiException.conflict();
+    if (current.writingBound()) return List.of();
     var libraries =
         content.libraries(uid).stream()
             .filter(
@@ -268,7 +270,7 @@ public class NoteSubmissionService {
   public List<Submission> list(String actor, long note) {
     long uid = origins.user(actor);
     origins.requireReadable(actor, note);
-    notes.get(actor, note);
+    if (notes.get(actor, note).restricted()) throw ApiException.hidden();
     var receipts =
         jdbc.query(
             SUBMISSION_SELECT
