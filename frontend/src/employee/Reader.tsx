@@ -4,18 +4,19 @@ import { App as AntApp, ConfigProvider, theme } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { Copy } from 'lucide-react'
 import SourceViewer from '../components/SourceViewer'
+import DocumentComments from '../components/DocumentComments'
 import { ApiError as SharedApiError } from '../api'
 import { extractedTextLayout, parseTextSegments } from '../reading/ExtractedText'
 import '../components/NoteMarkdownEditor.css'
 import '../reading/SharedReader.css'
-import { aborted, client, denied, problem } from './data/api'
+import { aborted, client, denied, problem, workspaceApi } from './data/api'
 import { ApiError } from './data/protocol'
 import type { CitationLocation, DocumentSummary, Library, SourceDocument } from './data/types'
 import { Feedback } from './WorkspaceParts'
 import { FavoriteAction } from './FavoriteAction'
 
 export type ReadingTarget =
-  | { kind: 'document'; id: number; query?: string }
+  | { kind: 'document'; id: number; query?: string; commentId?: number }
   | { kind: 'citation'; id: number; conversationId: number; turnId: number; index: number }
 
 function validLocation(document: SourceDocument, location?: CitationLocation | null) {
@@ -32,6 +33,14 @@ function validLocation(document: SourceDocument, location?: CitationLocation | n
   return location
 }
 
+async function commentRequest<T>(route: string, options: RequestInit): Promise<T> {
+  try { return await workspaceApi<T>(route, options) }
+  catch (error) {
+    if (error instanceof ApiError) throw new SharedApiError(error.status, error.message, error.code)
+    throw error
+  }
+}
+
 export function Reader({ target, libraries, onRead, onHidden, dark = false }: {
   target: ReadingTarget; libraries: Library[]; onRead: (document: DocumentSummary) => void
   onHidden: (target: ReadingTarget) => void; dark?: boolean
@@ -42,6 +51,8 @@ export function Reader({ target, libraries, onRead, onHidden, dark = false }: {
   const [copying, setCopying] = useState(false)
   const [copyStatus, setCopyStatus] = useState('')
   const [reopening, setReopening] = useState(false)
+  const [commentTarget, setCommentTarget] = useState(target.kind === 'document' ? target.commentId : undefined)
+  const [panelHost, setPanelHost] = useState<HTMLDivElement | null>(null)
   const hidden = useRef(false)
   const recorded = useRef<string>(undefined)
   async function loadSource(signal?: AbortSignal) {
@@ -119,10 +130,15 @@ export function Reader({ target, libraries, onRead, onHidden, dark = false }: {
   return <ConfigProvider locale={zhCN} getPopupContainer={trigger => trigger?.closest<HTMLElement>('.shared-document-reader') ?? window.document.body}
     theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm, token: { colorPrimary: dark ? '#a4bfff' : '#244cb3', colorBgContainer: dark ? '#182438' : '#fff', colorBgElevated: dark ? '#213149' : '#fff', colorText: dark ? '#e5ecf9' : '#1b2841', colorBorder: dark ? '#324867' : '#dce3ef', borderRadius: 7, fontFamily: '"Segoe UI", "Microsoft YaHei", sans-serif' } }}>
     <AntApp className="shared-document-reader">
+      <div ref={setPanelHost} className="workspace-reader-panel-host" />
       <header className="shared-reader-header">
         <div className="shared-reader-title"><h1>{document.title}</h1><p>{document.filename} · V{version} · {libraries.find(library => library.id === document.libraryId)?.name}</p></div>
         <div className="shared-reader-actions">{!!text && <button type="button" className="back-link" disabled={copying} onClick={() => void copy()}><Copy size={16} />复制正文</button>}
-          {document.status === 'PUBLISHED' && <FavoriteAction id={document.id} title={document.title} />}</div>
+          {document.status === 'PUBLISHED' && <FavoriteAction id={document.id} title={document.title} />}
+          {panelHost && document.status === 'PUBLISHED' && document.parseState === 'READY' &&
+            <DocumentComments documentId={document.id} target={commentTarget}
+              canWrite={libraries.some(library => library.id === document.libraryId && library.state === 'ACTIVE')}
+              request={commentRequest} container={panelHost} onClose={() => setCommentTarget(undefined)} />}</div>
       </header>
       {citation && <p className="reader-notice" role="status">引用位置：{citation.label}{citation.sheet ? ` · ${citation.sheet}` : ''}{citation.cell ? ` · ${citation.cell}` : ''}</p>}
       {copyStatus && <p className="reader-notice" role="status">{copyStatus}</p>}

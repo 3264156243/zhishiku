@@ -13,7 +13,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class DepartmentSharingService {
   public record Grant(
-      long departmentId, String code, String name, String role, boolean canDownload) {}
+      long departmentId,
+      String code,
+      String name,
+      String role,
+      boolean canDownload,
+      boolean includeDescendants) {}
 
   public record Directory(long version, boolean writable, List<Grant> grants) {}
 
@@ -47,7 +52,7 @@ public class DepartmentSharingService {
     var grants =
         jdbc.query(
             """
-            SELECT g.department_id,d.code,d.name,g.member_role,g.can_download
+            SELECT g.department_id,d.code,d.name,g.member_role,g.can_download,g.include_descendants
             FROM library_department_grant g JOIN department d ON d.id=g.department_id
             WHERE g.library_id=? ORDER BY d.code,d.id
             """,
@@ -57,7 +62,8 @@ public class DepartmentSharingService {
                     entry.getString(2),
                     entry.getString(3),
                     entry.getString(4),
-                    entry.getBoolean(5)),
+                    entry.getBoolean(5),
+                    entry.getBoolean(6)),
             library);
     return jdbc.queryForObject(
         "SELECT version,state FROM knowledge_library WHERE id=?",
@@ -85,26 +91,42 @@ public class DepartmentSharingService {
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public void save(
       String actor, long library, long department, String role, boolean canDownload, long version) {
+    save(actor, library, department, role, canDownload, null, version);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public void save(
+      String actor,
+      long library,
+      long department,
+      String role,
+      boolean canDownload,
+      Boolean includeDescendants,
+      long version) {
     owner(actor, library);
     if (!Set.of("READER", "EDITOR").contains(role)) throw new ApiException(400, "部门权限只能设为阅读者或编辑者");
     lockChange(actor, library, version);
     if (!content.departmentExists(department)) throw new ApiException(400, "部门不存在");
-    boolean present =
-        jdbc.queryForObject(
-                "SELECT COUNT(*) FROM library_department_grant WHERE library_id=? AND"
-                    + " department_id=?",
-                Long.class,
-                library,
-                department)
-            == 1;
-    if (present) {
+    var existing =
+        jdbc.queryForList(
+            "SELECT include_descendants FROM library_department_grant WHERE library_id=? AND"
+                + " department_id=?",
+            Boolean.class,
+            library,
+            department);
+    boolean descendants =
+        includeDescendants == null
+            ? !existing.isEmpty() && existing.getFirst()
+            : includeDescendants;
+    if (!existing.isEmpty()) {
       jdbc.update(
           """
-          UPDATE library_department_grant SET member_role=?,can_download=?
+          UPDATE library_department_grant SET member_role=?,can_download=?,include_descendants=?
           WHERE library_id=? AND department_id=?
           """,
           role,
           canDownload,
+          descendants,
           library,
           department);
     } else {
@@ -113,7 +135,7 @@ public class DepartmentSharingService {
               Long.class,
               library)
           >= 100) throw new ApiException(409, "一个知识库最多共享给100个部门");
-      content.insertDepartmentGrant(library, department, role, canDownload);
+      content.insertDepartmentGrant(library, department, role, canDownload, descendants);
     }
     audit.record(actor, "DEPARTMENT_SHARE_GRANTED_" + role, "LIBRARY", library + ":" + department);
   }

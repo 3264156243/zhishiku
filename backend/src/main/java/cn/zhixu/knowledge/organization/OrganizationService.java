@@ -5,6 +5,7 @@ import cn.zhixu.knowledge.common.ApiException;
 import cn.zhixu.knowledge.identity.AccountService;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -58,19 +59,51 @@ public class OrganizationService {
           code,
           name.strip(),
           parentId);
-    } else if (jdbc.update(
-            "UPDATE department SET code=?,name=?,parent_id=?,version=version+1 WHERE id=? AND"
-                + " version=?",
-            code,
-            name.strip(),
-            parentId,
-            id,
-            version)
-        != 1) {
-      throw ApiException.conflict();
+    } else {
+      var current =
+          jdbc.query(
+              "SELECT parent_id FROM department WHERE id=? AND version=?",
+              (row, index) -> row.getObject(1, Long.class),
+              id,
+              version);
+      if (current.isEmpty()) throw ApiException.conflict();
+      if (!Objects.equals(current.getFirst(), parentId)) lockInheritedLibraries(id, parentId);
+      if (jdbc.update(
+              "UPDATE department SET code=?,name=?,parent_id=?,version=version+1 WHERE id=? AND"
+                  + " version=?",
+              code,
+              name.strip(),
+              parentId,
+              id,
+              version)
+          != 1) throw ApiException.conflict();
     }
     audit.record(
         actor, id == null ? "DEPARTMENT_CREATED" : "DEPARTMENT_UPDATED", "DEPARTMENT", code);
+  }
+
+  private void lockInheritedLibraries(long movedDepartment, Long nextParent) {
+    // The organization guard stabilizes both paths until the move commits. Library locks
+    // serialize active reads and mutations with removal or addition of inherited access.
+    var libraries =
+        jdbc.queryForList(
+            """
+            SELECT DISTINCT g.library_id FROM library_department_grant g
+            WHERE g.include_descendants=TRUE AND (g.department_id=? OR EXISTS (
+              SELECT 1 FROM %s path
+              WHERE path.ancestor_id=g.department_id AND path.descendant_id IN (?,?)
+            )) ORDER BY g.library_id
+            """
+                .formatted(DepartmentAncestrySql.RELATION),
+            Long.class,
+            nextParent,
+            movedDepartment,
+            nextParent);
+    for (long library : libraries)
+      jdbc.query(
+          "SELECT id FROM knowledge_library WHERE id=? FOR UPDATE",
+          (row, index) -> row.getLong(1),
+          library);
   }
 
   private void validateParent(Long id, Long parentId) {

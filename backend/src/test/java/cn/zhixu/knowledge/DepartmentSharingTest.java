@@ -121,41 +121,64 @@ class DepartmentSharingTest {
 
   @Test
   void typedCreationOptionsAndDefaultMembershipRequireAdministrator() throws Exception {
-    String scope = """
+    String scope =
+        """
         {"name":"部门制度库","description":"","libraryType":"DEPARTMENT","departmentId":%d}
-        """.formatted(department);
+        """
+            .formatted(department);
     mvc.perform(get("/api/libraries/creation-options").with(user(reader)).session(session()))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.types.length()").value(1));
     mvc.perform(get("/api/libraries/creation-options").with(user(admin)).session(session()))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.types[1].libraryType").value("DEPARTMENT"))
-        .andExpect(jsonPath("$.types[1].departmentIds",
-            org.hamcrest.Matchers.hasItems(Math.toIntExact(department), Math.toIntExact(subdepartment))));
-    mvc.perform(post("/api/libraries").with(user(reader)).session(session()).with(csrf())
-            .contentType("application/json").content(scope))
+        .andExpect(
+            jsonPath(
+                "$.types[1].departmentIds",
+                org.hamcrest.Matchers.hasItems(
+                    Math.toIntExact(department), Math.toIntExact(subdepartment))));
+    mvc.perform(
+            post("/api/libraries")
+                .with(user(reader))
+                .session(session())
+                .with(csrf())
+                .contentType("application/json")
+                .content(scope))
         .andExpect(status().isForbidden());
-    mvc.perform(post("/api/libraries").with(user(admin)).session(session()).with(csrf())
-            .contentType("application/json").content(scope))
+    mvc.perform(
+            post("/api/libraries")
+                .with(user(admin))
+                .session(session())
+                .with(csrf())
+                .contentType("application/json")
+                .content(scope))
         .andExpect(status().isOk());
 
     var typed = content.libraries(reader).getFirst();
     assertEquals("DEPARTMENT", typed.libraryType());
     assertEquals("DEPARTMENT_MEMBERS", typed.visibility());
     assertEquals(department, typed.departmentId());
-    assertEquals(1, repository.manageable(accounts.require(admin).id()).stream()
-        .filter(row -> row.id() == typed.id() && typed.departmentName().equals(row.departmentName()))
-        .count());
+    assertEquals(
+        1,
+        repository.manageable(accounts.require(admin).id()).stream()
+            .filter(
+                row ->
+                    row.id() == typed.id() && typed.departmentName().equals(row.departmentName()))
+            .count());
     assertEquals(accounts.require(admin).id(), typed.ownerId());
     assertEquals("INDEPENDENT_REVIEW", typed.publishMode());
     assertEquals(List.of("READ"), typed.permissions());
     assertFalse(typed.canDownload());
     assertTrue(content.libraries(child).isEmpty());
     assertEquals(400, failure(() -> departmentLibrary(Long.MAX_VALUE)));
-    assertEquals(400, failure(() ->
-        content.createLibrary(admin, "无归属", "", "DEPARTMENT", null, null)));
-    assertEquals(400, failure(() ->
-        content.createLibrary(admin, "无效范围", "", "DEPARTMENT", department, "ENTERPRISE_MEMBERS")));
+    assertEquals(
+        400, failure(() -> content.createLibrary(admin, "无归属", "", "DEPARTMENT", null, null)));
+    assertEquals(
+        400,
+        failure(
+            () ->
+                content.createLibrary(
+                    admin, "无效范围", "", "DEPARTMENT", department, "ENTERPRISE_MEMBERS")));
     assertEquals(1, content.libraries(reader).size());
   }
 
@@ -188,7 +211,7 @@ class DepartmentSharingTest {
 
   @Test
   void departmentBindingRemainsWhenDefaultGrantIsRevoked() {
-    long emptyTeam = department("bound-"+UUID.randomUUID().toString().substring(0, 8), null);
+    long emptyTeam = department("bound-" + UUID.randomUUID().toString().substring(0, 8), null);
     long typed = departmentLibrary(emptyTeam);
     shares.revoke(admin, typed, emptyTeam, 0);
     var detail = content.libraries(admin).getFirst();
@@ -336,5 +359,140 @@ class DepartmentSharingTest {
     shares.revoke(owner, library, department, shares.directory(owner, library).version());
     assertTrue(content.libraries(reader).isEmpty());
     assertEquals(404, failure(() -> content.read(reader, document)));
+  }
+
+  @Test
+  void ancestryIsOptInAndOldClientEditsPreserveTheExplicitScope() throws Exception {
+    long grandchild = department("leaf-" + term, subdepartment);
+    String leaf = "leaf_" + term;
+    long leafId = account(leaf, grandchild, "USER");
+    save("EDITOR", true);
+    assertFalse(shares.directory(owner, library).grants().getFirst().includeDescendants());
+    assertTrue(content.libraries(leaf).isEmpty());
+    long version = shares.directory(owner, library).version();
+    String body =
+        """
+        {"departmentId":%d,"role":"EDITOR","canDownload":true,"includeDescendants":true,"version":%d}
+        """
+            .formatted(department, version);
+    mvc.perform(
+            put(route)
+                .with(user(owner))
+                .session(session())
+                .with(csrf())
+                .contentType("application/json")
+                .content(body))
+        .andExpect(status().isOk());
+    mvc.perform(get(route).with(user(owner)).session(session()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.grants[0].includeDescendants").value(true));
+    assertEquals("EDITOR", repository.role(library, leafId));
+    assertTrue(repository.canDownload(library, leafId));
+    assertEquals(document, content.read(leaf, document).id());
+
+    save("READER", false);
+    assertTrue(shares.directory(owner, library).grants().getFirst().includeDescendants());
+    assertEquals("READER", repository.role(library, leafId));
+    assertFalse(repository.canDownload(library, leafId));
+    assertEquals(403, failure(() -> content.upload(leaf, library, "blocked.txt", bytes(term))));
+
+    shares.save(
+        owner,
+        library,
+        subdepartment,
+        "EDITOR",
+        true,
+        true,
+        shares.directory(owner, library).version());
+    assertEquals("EDITOR", repository.role(library, leafId));
+    assertEquals(1, content.libraries(leaf).size());
+    content.member(owner, library, leafId, "READER", false);
+    assertEquals("READER", repository.role(library, leafId));
+    assertFalse(repository.canDownload(library, leafId));
+    content.revoke(owner, library, leafId);
+    assertEquals("EDITOR", repository.role(library, leafId));
+  }
+
+  @Test
+  void liveSubtreeMoveAndScopeNarrowingCloseHistoricalLinks() throws Exception {
+    shares.save(
+        owner,
+        library,
+        department,
+        "READER",
+        true,
+        true,
+        shares.directory(owner, library).version());
+    long childId = accounts.require(child).id();
+    String path = "/api/documents/" + document;
+    var conversation = conversations.create(child, library, "下级部门会话");
+    personalSearch.favorite(child, document);
+    mvc.perform(get(path + "/versions").session(session()).with(user(child)))
+        .andExpect(status().isOk());
+    mvc.perform(
+            post(path + "/versions/1/download").session(session()).with(user(child)).with(csrf()))
+        .andExpect(status().isOk())
+        .andExpect(content().bytes(bytes(term)));
+
+    var branch =
+        organization.list(admin).stream()
+            .filter(d -> d.id() == subdepartment)
+            .findFirst()
+            .orElseThrow();
+    long outside = department("outside-" + term, null);
+    organization.save(admin, branch.id(), branch.code(), branch.name(), outside, branch.version());
+    assertTrue(content.libraries(child).isEmpty());
+    assertTrue(content.search(child, term).isEmpty());
+    assertTrue(personalSearch.favorites(child).isEmpty());
+    assertEquals(404, failure(() -> conversations.detail(child, conversation.id())));
+    mvc.perform(get(path).session(session()).with(user(child))).andExpect(status().isNotFound());
+    mvc.perform(get(path + "/versions").session(session()).with(user(child)))
+        .andExpect(status().isNotFound());
+    mvc.perform(
+            post(path + "/versions/1/download").session(session()).with(user(child)).with(csrf()))
+        .andExpect(status().isNotFound());
+
+    accounts.updateProfile(admin, childId, child, department, 0);
+    assertEquals(document, content.read(child, document).id());
+    accounts.updateProfile(admin, childId, child, subdepartment, 1);
+    assertTrue(content.libraries(child).isEmpty());
+    organization.save(
+        admin, branch.id(), branch.code(), branch.name(), department, branch.version() + 1);
+    assertEquals(document, content.read(child, document).id());
+    assertEquals(1, personalSearch.favorites(child).size());
+    shares.save(
+        owner,
+        library,
+        department,
+        "READER",
+        true,
+        false,
+        shares.directory(owner, library).version());
+    assertTrue(content.libraries(child).isEmpty());
+    assertEquals(document, content.read(reader, document).id());
+  }
+
+  @Test
+  void descendantGrantFencesAnUpstreamSourceThroughTheSameMembershipPredicate() {
+    long childId = accounts.require(child).id();
+    long source = content.createLibrary(owner, "继承来源", "");
+    content.member(owner, library, childId, "READER");
+    jdbc.update(
+        "INSERT INTO document_provenance_library(document_id,source_library_id) VALUES (?,?)",
+        document,
+        source);
+    assertEquals(404, failure(() -> content.read(child, document)));
+    shares.save(
+        owner,
+        source,
+        department,
+        "READER",
+        false,
+        true,
+        shares.directory(owner, source).version());
+    assertEquals(document, content.read(child, document).id());
+    shares.revoke(owner, source, department, shares.directory(owner, source).version());
+    assertEquals(404, failure(() -> content.read(child, document)));
+    assertTrue(content.search(child, term).isEmpty());
   }
 }

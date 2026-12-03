@@ -1,5 +1,7 @@
 package cn.zhixu.knowledge.content;
 
+import cn.zhixu.knowledge.organization.DepartmentAncestrySql;
+
 /** Bind the same account ID twice. Direct grants take precedence over departments/groups. */
 public final class LibraryMembershipSql {
   private LibraryMembershipSql() {}
@@ -11,10 +13,18 @@ public final class LibraryMembershipSql {
       FROM library_department_grant department_grant JOIN app_user department_user
         ON department_user.department_id=department_grant.department_id
       UNION ALL
+      SELECT department_grant.library_id,department_user.id AS user_id,
+        (department_grant.member_role='EDITOR') AS can_edit,department_grant.can_download
+      FROM library_department_grant department_grant
+      JOIN %s path ON path.ancestor_id=department_grant.department_id
+      JOIN app_user department_user ON department_user.department_id=path.descendant_id
+      WHERE department_grant.include_descendants=TRUE
+      UNION ALL
       SELECT library_id,applicant_id AS user_id,granted_edit AS can_edit,granted_download AS can_download
       FROM library_access_request WHERE state='APPROVED' AND expires_at>CURRENT_TIMESTAMP(6)
       UNION ALL
       """
+              .formatted(DepartmentAncestrySql.RELATION)
           + UserGroupSql.INDIRECT_GRANTS;
 
   private static String approved(String library, String user, String capability) {

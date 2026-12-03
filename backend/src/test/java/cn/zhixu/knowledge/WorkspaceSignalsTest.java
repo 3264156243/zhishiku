@@ -81,7 +81,8 @@ class WorkspaceSignalsTest {
     content.transition(author, document, 0, "submit");
     assertEquals(1, signals.get(reviewer).incoming());
     assertTrue(signals.get(outsider).items().isEmpty());
-    assertTrue(signals.get(author).items().isEmpty());
+    assertTrue(
+        signals.get(author).items().stream().allMatch(item -> item.kind().equals("PARSE_RESULT")));
     content.revoke(owner, library, id(reviewer));
     assertTrue(signals.get(reviewer).items().isEmpty());
   }

@@ -33,6 +33,7 @@
 .zhixu-workspace .shared-document-reader .ant-btn { display: inline-flex; align-items: center; justify-content: center; }
 .zhixu-workspace .shared-document-reader .source-reading-sheet { box-sizing: border-box; }
 .zhixu-workspace .shared-document-reader .document-content { white-space: pre-wrap; }
+.zhixu-workspace .workspace-reader-panel-host { display: contents; --reader-panel-right: 28px; }
 .zhixu-workspace .inline-reader .shared-document-reader { height: calc(100dvh - 190px); min-height: 450px; flex: none; margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; }
 .zhixu-workspace .reader .shared-document-reader { height: 0; }
 .zhixu-workspace dialog.reader { inset: 16px; margin: auto; width: calc(100% - 32px); max-width: 1440px; height: calc(100dvh - 32px); border: 1px solid var(--line); border-radius: 12px; }

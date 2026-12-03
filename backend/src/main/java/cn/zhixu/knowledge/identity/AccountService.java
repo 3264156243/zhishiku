@@ -2,6 +2,7 @@ package cn.zhixu.knowledge.identity;
 
 import cn.zhixu.knowledge.audit.AuditService;
 import cn.zhixu.knowledge.common.ApiException;
+import cn.zhixu.knowledge.organization.DepartmentAncestrySql;
 import java.util.List;
 import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -194,15 +195,22 @@ public class AccountService {
     return jdbc.query(
         """
         SELECT library_id FROM library_member WHERE user_id=?
-        UNION SELECT library_id FROM library_department_grant WHERE department_id IN (?,?)
+        UNION SELECT g.library_id FROM library_department_grant g WHERE g.department_id IN (?,?)
+          OR (g.include_descendants=TRUE AND EXISTS (
+            SELECT 1 FROM %s path
+            WHERE path.ancestor_id=g.department_id AND path.descendant_id IN (?,?)
+          ))
         UNION SELECT library_id FROM library_group_grant
         UNION SELECT library_id FROM library_access_request WHERE applicant_id=?
         UNION SELECT id FROM knowledge_library WHERE enterprise_visible=TRUE AND state<>'DELETED'
         UNION SELECT l.id FROM knowledge_library l JOIN app_user u ON u.id=? WHERE u.system_role='ADMIN'
         ORDER BY library_id
-        """,
+        """
+            .formatted(DepartmentAncestrySql.RELATION),
         (r, i) -> r.getLong(1),
         user,
+        previous.getFirst(),
+        nextDepartment,
         previous.getFirst(),
         nextDepartment,
         user,

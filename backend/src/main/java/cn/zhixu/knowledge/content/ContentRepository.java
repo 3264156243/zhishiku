@@ -422,13 +422,20 @@ public class ContentRepository {
 
   public void insertDepartmentGrant(
       long library, long department, String role, boolean canDownload) {
+    insertDepartmentGrant(library, department, role, canDownload, false);
+  }
+
+  public void insertDepartmentGrant(
+      long library, long department, String role, boolean canDownload, boolean includeDescendants) {
     jdbc.update(
-        "INSERT INTO library_department_grant(library_id,department_id,member_role,can_download)"
-            + " VALUES (?,?,?,?)",
+        "INSERT INTO"
+            + " library_department_grant(library_id,department_id,member_role,can_download,include_descendants)"
+            + " VALUES (?,?,?,?,?)",
         library,
         department,
         role,
-        canDownload);
+        canDownload,
+        includeDescendants);
   }
 
   private boolean personalLibrary(long library) {

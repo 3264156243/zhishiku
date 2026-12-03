@@ -64,9 +64,9 @@ export function useReaderFloatingPanel(id: string, options: PanelOptions = {}) {
 }
 
 /** No backdrop, outside-click dismissal or focus trap: the document remains operable. */
-export default function ReaderFloatingPanel({ open, title, onClose, children, extra, footer, className = "", width = 460, keepMounted = false }: {
+export default function ReaderFloatingPanel({ open, title, onClose, children, extra, footer, className = "", width = 460, keepMounted = false, container }: {
   open: boolean; title: ReactNode; onClose: () => void; children: ReactNode;
-  extra?: ReactNode; footer?: ReactNode; className?: string; width?: number; keepMounted?: boolean;
+  extra?: ReactNode; footer?: ReactNode; className?: string; width?: number; keepMounted?: boolean; container?: HTMLElement;
 }) {
   const heading = useId();
   const panel = useRef<HTMLElement>(null), close = useRef(onClose);
@@ -99,5 +99,5 @@ export default function ReaderFloatingPanel({ open, title, onClose, children, ex
     </div></header>
     <div className="reader-floating-panel-body">{children}</div>
     {footer && <footer className="reader-floating-panel-footer">{footer}</footer>}
-  </aside>, document.body);
+  </aside>, container ?? document.body);
 }

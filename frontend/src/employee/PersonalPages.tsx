@@ -233,7 +233,7 @@ const managementKinds = new Set(['REVIEW', 'REVIEW_REMINDER', 'ACCESS_REQUEST'])
 
 export function Notifications({ signals, error, retry, adminUrl, read, openTask }: {
   signals?: WorkspaceSignals; error?: string; retry: () => void; adminUrl?: string
-  read: (id: number) => void; openTask: (target: TaskTarget) => void
+  read: (id: number, commentId?: number) => void; openTask: (target: TaskTarget) => void
 }) {
   const cache = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -260,8 +260,8 @@ export function Notifications({ signals, error, retry, adminUrl, read, openTask 
     setPending(item.key)
     const signal = controller.signal
     try {
-      let id = item.documentId
-      if (follow && item.mentionId != null) id = (await client.mentionTarget(item.mentionId, signal)).documentId
+      const mention = follow && item.mentionId != null ? await client.mentionTarget(item.mentionId, signal) : undefined
+      const id = mention?.documentId ?? item.documentId
       if (!item.read) {
         await client.readNotice(item.key, signal)
         void cache.invalidateQueries({ queryKey: signalsKey })
@@ -277,7 +277,7 @@ export function Notifications({ signals, error, retry, adminUrl, read, openTask 
         openTask({ kind: 'parse', id })
       } else if (item.kind === 'RETURNED' && id != null) {
         openTask({ kind: 'review', id })
-      } else if (id != null) read(id)
+      } else if (id != null) read(id, mention?.commentId)
     } catch (failure) {
       if (!aborted(failure)) setNoticeError(problem(failure))
     } finally {

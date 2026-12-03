@@ -15,6 +15,7 @@ public class DepartmentSharingController {
       @Positive long departmentId,
       @NotBlank String role,
       boolean canDownload,
+      Boolean includeDescendants,
       @PositiveOrZero long version) {}
 
   private final DepartmentSharingService shares;
@@ -42,6 +43,7 @@ public class DepartmentSharingController {
         request.departmentId(),
         request.role(),
         request.canDownload(),
+        request.includeDescendants(),
         request.version());
   }
 

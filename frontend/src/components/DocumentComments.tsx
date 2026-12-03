@@ -7,6 +7,7 @@ import "./DocumentComments.css";
 
 interface Comment { id: number; author: string; displayName: string; body: string; createdAt: string }
 interface CommentPage { items: Comment[]; nextBefore: number | null }
+type CommentRequest = <T>(route: string, options: RequestInit) => Promise<T>;
 
 function CommentCard({ comment, highlighted = false }: { comment: Comment; highlighted?: boolean }) {
   const card = useRef<HTMLElement>(null);
@@ -19,9 +20,10 @@ function CommentCard({ comment, highlighted = false }: { comment: Comment; highl
   </article>;
 }
 
-function Comments({ route, target, canWrite, onDirty, onSaving, onRevoked }: {
+function Comments({ route, target, canWrite, onDirty, onSaving, onRevoked, request }: {
   route: string; target?: number; canWrite: boolean; onDirty: (dirty: boolean) => void;
   onSaving: (saving: boolean) => void; onRevoked: () => void;
+  request: CommentRequest;
 }) {
   const [page, setPage] = useState<CommentPage>(), [focusComment, setFocusComment] = useState<Comment>();
   const [before, setBefore] = useState<number>(), [revision, setRevision] = useState(0);
@@ -35,14 +37,15 @@ function Comments({ route, target, canWrite, onDirty, onSaving, onRevoked }: {
     return () => { alive.current = false; write.current?.abort(); };
   }, []);
   useEffect(() => {
-    let request: AbortController | undefined;
+    let pending: AbortController | undefined;
     function load() {
-      request?.abort();
+      pending?.abort();
       if (document.visibilityState === "hidden") { setPage(undefined); setFocusComment(undefined); return; }
-      const controller = new AbortController(); request = controller;
+      const controller = new AbortController(); pending = controller;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]);
       Promise.all([
-        api<CommentPage>(before === undefined ? route : `${route}?before=${before}`, { signal: controller.signal }),
-        target === undefined ? undefined : api<Comment>(`${route}/${target}`, { signal: controller.signal }),
+        request<CommentPage>(before === undefined ? route : `${route}?before=${before}`, { signal }),
+        target === undefined ? undefined : request<Comment>(`${route}/${target}`, { signal }),
       ]).then(([comments, pointed]) => {
         if (!controller.signal.aborted) { setPage(comments); setFocusComment(pointed); setLoadError(""); }
       }).catch((error: unknown) => {
@@ -54,8 +57,8 @@ function Comments({ route, target, canWrite, onDirty, onSaving, onRevoked }: {
     setPage(undefined); setFocusComment(undefined); setLoadError(""); load();
     const timer = window.setInterval(load, 5000);
     document.addEventListener("visibilitychange", load); window.addEventListener("focus", load);
-    return () => { request?.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", load); window.removeEventListener("focus", load); };
-  }, [route, target, before, revision]);
+    return () => { pending?.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", load); window.removeEventListener("focus", load); };
+  }, [route, target, before, revision, request]);
   function latest() { setBefore(undefined); setRevision(value => value + 1); }
   return <div className="document-comments">
     <section className="comment-thread" aria-label="资料评论列表">
@@ -77,7 +80,8 @@ function Comments({ route, target, canWrite, onDirty, onSaving, onRevoked }: {
         setSaving(true); onSaving(true); setSubmitted(false); setSubmitError("");
         try {
           const accounts = [...new Set((mentions ?? "").split(/[\s,，、]+/).filter(Boolean).map(name => name.replace(/^@/, "")))];
-          await api(route, { ...json("POST", { body, mentions: accounts }), signal: controller.signal });
+          await request(route, { ...json("POST", { body, mentions: accounts }),
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
           if (!alive.current || controller.signal.aborted) return;
           form.resetFields(); onDirty(false); setSubmitted(true); latest();
         } catch (error) {
@@ -101,8 +105,9 @@ function Comments({ route, target, canWrite, onDirty, onSaving, onRevoked }: {
   </div>;
 }
 
-export default function DocumentComments({ documentId, target, canWrite, onClose }: {
+export default function DocumentComments({ documentId, target, canWrite, onClose, request = api, container }: {
   documentId: number; target?: number; canWrite: boolean; onClose: () => void;
+  request?: CommentRequest; container?: HTMLElement;
 }) {
   const { modal, message } = App.useApp();
   const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false);
@@ -111,7 +116,7 @@ export default function DocumentComments({ documentId, target, canWrite, onClose
     beforeClose: () => {
       if (saving) { message.info("正在发表评论，请稍后切换工具。"); return false; }
       if (!dirty) return true;
-      return new Promise<boolean>(resolve => { confirmation.current = modal.confirm({ title: "放弃尚未发表的讨论？", okText: "放弃草稿", cancelText: "继续编辑", onOk: () => resolve(true), onCancel: () => resolve(false) }); });
+      return new Promise<boolean>(resolve => { confirmation.current = modal.confirm({ title: "放弃尚未发表的讨论？", okText: "放弃草稿", cancelText: "继续编辑", onOk: () => resolve(true), onCancel: () => resolve(false), getContainer: container }); });
     },
     onClosed: () => { confirmation.current?.destroy(); confirmation.current = undefined; setDirty(false); setSaving(false); onClose(); },
   });
@@ -127,8 +132,8 @@ export default function DocumentComments({ documentId, target, canWrite, onClose
   }, [dirty, documentId]);
   return <>
     <Button icon={<MessageOutlined aria-hidden />} aria-label="资料评论" aria-expanded={open} onClick={() => void requestOpen()}>资料评论</Button>
-    <ReaderFloatingPanel open={open} title="资料讨论" onClose={() => void requestClose()} width={460}>
-      {open && <Comments route={`/documents/${documentId}/comments`} target={target} canWrite={canWrite} onDirty={setDirty} onSaving={setSaving} onRevoked={revoked} />}
+    <ReaderFloatingPanel open={open} title="资料讨论" onClose={() => void requestClose()} width={460} container={container}>
+      {open && <Comments route={`/documents/${documentId}/comments`} target={target} canWrite={canWrite} onDirty={setDirty} onSaving={setSaving} onRevoked={revoked} request={request} />}
     </ReaderFloatingPanel>
   </>;
 }

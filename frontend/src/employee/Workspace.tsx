@@ -62,8 +62,13 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
   const noteDraftRecoverable = useRef(false)
   const managementUnsaved = useRef(false)
   const managementBusy = useRef(false)
+  const commentUnsaved = useRef(false)
+  function confirmCommentLeave() {
+    return !commentUnsaved.current || window.confirm('评论尚未发表，确定离开阅读器？')
+  }
   function allowLeave(signingOut = false) {
     if (managementBusy.current) return false
+    if (!confirmCommentLeave()) return false
     if (managementUnsaved.current && !window.confirm('会话名称尚未保存，确定放弃修改并离开？')) return false
     return !noteUnsaved.current || window.confirm(signingOut
       ? '笔记有尚未同步的变更，退出会清除草稿。确定退出？'
@@ -72,6 +77,14 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
         : '笔记有未保存或尚未确认的变更。确定离开？')
   }
   const nav = useWorkspaceNavigation(user.id, allowLeave)
+  useEffect(() => {
+    function commentDraft(event: Event) {
+      const detail = (event as CustomEvent<{ source: string; dirty: boolean }>).detail
+      if (detail?.source === 'comments') commentUnsaved.current = detail.dirty
+    }
+    window.addEventListener('knowledge-reader-dirty', commentDraft)
+    return () => window.removeEventListener('knowledge-reader-dirty', commentDraft)
+  }, [])
   const { view, reader } = nav
   const activeId = view.page === 'chat' ? view.id ?? null : null
   const [drafts, setDrafts] = useState<Record<number, string>>({})
@@ -435,7 +448,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
             <Search size={17} /><span>搜索</span>
           </button>
           <Notifications signals={signals} error={signalError} retry={() => void signalQuery.refetch()}
-            adminUrl={authenticatedAdminUrl} read={id => openReader({ kind: 'document', id })}
+            adminUrl={authenticatedAdminUrl} read={(id, commentId) => openReader({ kind: 'document', id, commentId })}
             openTask={task => { rememberScroll(); nav.go({ page: 'tasks' }, { task }) }} />
           <button type="button" className="icon-button" aria-label={dark ? '切换到浅色主题' : '切换到深色主题'}
             onClick={toggleTheme}>{dark ? <Sun /> : <Moon />}</button>
@@ -549,8 +562,8 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
     {drawerOpen && <Modal className="mobile-drawer" title="工作台导航" onClose={() => setDrawerOpen(false)}>
       <Sidebar {...sidebar} onClose={() => setDrawerOpen(false)} />
     </Modal>}
-    {reader && <Modal className="reader" title="原文阅读" onClose={nav.close}>
-      <Reader key={reader.kind === 'citation' ? `citation:${reader.conversationId}:${reader.turnId}:${reader.index}` : `document:${reader.id}`}
+    {reader && <Modal className="reader" title="原文阅读" onClose={() => { if (confirmCommentLeave()) nav.close() }}>
+      <Reader key={reader.kind === 'citation' ? `citation:${reader.conversationId}:${reader.turnId}:${reader.index}` : `document:${reader.id}:${reader.commentId ?? ''}`}
         target={reader} libraries={libraries} onRead={setRecent} onHidden={hideDocument} dark={dark} />
     </Modal>}
     {quick && <QuickSearch restore={quick.restore} close={() => setQuick(undefined)} libraries={libraries}
