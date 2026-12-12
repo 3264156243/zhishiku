@@ -9,7 +9,7 @@ type LeaseState = {
 };
 type Grant = { token: string; fence: number; deadline: number };
 
-export function useEditLease(documentId: number, enabled: boolean) {
+export function useEditLease(documentId: number, enabled: boolean, acquireOnOpen = false) {
   const [state, setState] = useState<LeaseState>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -20,6 +20,9 @@ export function useEditLease(documentId: number, enabled: boolean) {
   const generation = useRef(0);
   const nextRenew = useRef(0);
   const endpoint = `/documents/${documentId}/edit-lease`;
+  function relinquish(token: string, fence: number) {
+    void api(endpoint + "/release", { ...json("POST", { token, fence }), keepalive: true }).catch(() => {});
+  }
 
   function accept(result: LeaseState, started: number) {
     setState(result);
@@ -28,7 +31,7 @@ export function useEditLease(documentId: number, enabled: boolean) {
     if (!result.active || !result.mine || result.fence !== current.fence) {
       grant.current = null;
       setVerified(false);
-      setError("编辑占用已失效，未保存的说明仍保留。请重新开始编辑后再保存。");
+      setError("编辑占用已失效，未保存的内容仍保留。请重新开始编辑后再保存。");
       return;
     }
     // Use server duration and a monotonic clock; wall-clock changes cannot extend a lease.
@@ -53,9 +56,14 @@ export function useEditLease(documentId: number, enabled: boolean) {
         setState(current => current ? { ...current, active: false, mine: false, holderId: null, holderName: null, expiresAt: null, fence: null } : current);
       } else {
         const options = action === "status" ? { signal: controller.signal }
-          : { ...json("POST", action === "renew" ? { token: grant.current!.token, fence: grant.current!.fence } : {}), signal: controller.signal };
+          : { ...json("POST", action === "renew" ? { token: grant.current!.token, fence: grant.current!.fence } : {}),
+              signal: action === "acquire" ? AbortSignal.timeout(15000) : controller.signal };
         const result = await api<LeaseState & { token?: string }>(endpoint + (action === "renew" ? "/renew" : ""), options);
-        if (run !== generation.current || controller.signal.aborted) return;
+        if (run !== generation.current || controller.signal.aborted) {
+          // The modal closed while the server was granting the lease.
+          if (action === "acquire" && result.token && result.fence !== null) relinquish(result.token, result.fence);
+          return;
+        }
         if (action === "acquire") {
           if (!result.token || result.fence === null) throw new Error("未收到编辑凭证，请刷新占用状态后重试。");
           grant.current = { token: result.token, fence: result.fence, deadline: 0 };
@@ -64,11 +72,12 @@ export function useEditLease(documentId: number, enabled: boolean) {
         setError("");
         accept(result, started);
         if (action === "renew") nextRenew.current = performance.now() + 60000;
+        return result;
       }
     } catch (failure) {
       if (run !== generation.current || controller.signal.aborted) return;
       setVerified(false);
-      setError((failure as Error).message + "。未保存的说明仍保留，请刷新状态后重试。");
+      setError((failure as Error).message + "。未保存的内容仍保留，请刷新状态后重试。");
     } finally {
       if (request.current === controller) { request.current = null; setBusy(false); }
     }
@@ -81,7 +90,10 @@ export function useEditLease(documentId: number, enabled: boolean) {
     generation.current++;
     setState(undefined); setError(""); setVerified(false); setBusy(false);
     if (!enabled) return;
-    void work.current("status");
+    const run = generation.current;
+    void work.current("status").then(status => {
+      if (acquireOnOpen && run === generation.current && status && !status.active) void work.current("acquire");
+    });
     const poll = setInterval(() => {
       if (grant.current && performance.now() >= nextRenew.current) void work.current("renew");
       else void work.current("status");
@@ -91,7 +103,7 @@ export function useEditLease(documentId: number, enabled: boolean) {
       setRemaining(seconds);
       if (grant.current && seconds <= 0) {
         setVerified(false);
-        setError("编辑占用已到期，未保存的说明仍保留。请刷新状态后重新开始编辑。");
+        setError("编辑占用已到期，未保存的内容仍保留。请刷新状态后重新开始编辑。");
       }
     }, 1000);
     return () => {
@@ -100,9 +112,9 @@ export function useEditLease(documentId: number, enabled: boolean) {
       request.current?.abort(); request.current = null;
       const current = grant.current;
       grant.current = null;
-      if (current) void api(endpoint + "/release", { ...json("POST", { token: current.token, fence: current.fence }), keepalive: true }).catch(() => {});
+      if (current) relinquish(current.token, current.fence);
     };
-  }, [documentId, enabled]);
+  }, [documentId, enabled, acquireOnOpen]);
 
   const canWrite = enabled && verified && remaining > 0;
   return {
@@ -111,7 +123,7 @@ export function useEditLease(documentId: number, enabled: boolean) {
     release: () => perform("release"), refresh: () => perform("status"),
     headers: (): Record<string, string> => {
       const current = grant.current;
-      if (!enabled || !verified || !current || current.deadline <= performance.now()) throw new Error("请先取得有效的编辑占用，再保存修订");
+      if (!enabled || !verified || !current || current.deadline <= performance.now()) throw new Error("请先取得有效的编辑占用，再保存修改");
       return { "X-Edit-Lease": current.token, "X-Edit-Fence": String(current.fence) };
     },
   };
@@ -123,12 +135,12 @@ export function EditLease({ lease, disabled, dirty }: { lease: ReturnType<typeof
       <strong>{lease.canWrite ? "当前窗口正在编辑" : lease.state?.active ? `${lease.state.holderName ?? "其他成员"}正在编辑${lease.state.mine ? "（另一个窗口）" : ""}` : lease.state ? "当前无人占用" : "正在读取编辑状态"}</strong>
       <span className="muted">{lease.state?.active && lease.state.expiresAt
         ? `占用至 ${new Date(lease.state.expiresAt).toLocaleTimeString()}${lease.canWrite ? ` · 剩余 ${lease.remaining} 秒，自动续期` : ""}`
-        : "开始编辑后可上传修订、恢复历史版本和保存说明；其他成员仍可阅读和审核。"}</span>
+        : "开始编辑后可修改资料信息或修订内容，其他成员仍可阅读和审核。"}</span>
     </div>
     <Space wrap>
       {lease.held ? <>
         <Button size="small" disabled={disabled || lease.busy} onClick={() => void lease.renew()}>续期</Button>
-        <Button size="small" disabled={disabled || lease.busy || dirty} title={dirty ? "请先保存说明或关闭编辑并放弃草稿" : undefined} onClick={() => void lease.release()}>结束编辑</Button>
+        <Button size="small" disabled={disabled || lease.busy || dirty} title={dirty ? "请先保存修改或关闭编辑并放弃草稿" : undefined} onClick={() => void lease.release()}>结束编辑</Button>
       </> : <Button size="small" type="primary" disabled={disabled || lease.busy || !lease.state || lease.state.active} onClick={() => void lease.acquire()}>开始编辑</Button>}
       <Button size="small" disabled={disabled || lease.busy} onClick={() => void lease.refresh()}>刷新占用</Button>
     </Space>

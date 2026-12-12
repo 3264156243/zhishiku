@@ -296,6 +296,7 @@ export interface Notice {
 }
 
 export interface WorkspaceSignals {
+  nextCursor?: string | null
   items: Notice[]
 }
 

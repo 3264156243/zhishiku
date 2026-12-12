@@ -239,6 +239,31 @@ public class ConnectorService {
         .orElse(null);
   }
 
+  /** One notification per unresolved batch failure, even across retries and replays. */
+  public Long pendingFailureId(String actor) {
+    if (!source.configured()) return null;
+    try {
+      authorize(actor);
+    } catch (ApiException exception) {
+      if (exception.status == 403 || exception.status == 404) return null;
+      throw exception;
+    }
+    var current = cursor();
+    if (current != null && !current.sourceId().equals(source.sourceId())) return null;
+    return jdbc.queryForObject(
+        """
+        SELECT MIN(id) FROM connector_run
+        WHERE library_id=? AND source_id=? AND outcome='FAILED'
+          AND id>(SELECT COALESCE(MAX(id),0) FROM connector_run
+                  WHERE library_id=? AND source_id=? AND outcome='SUCCEEDED')
+        """,
+        Long.class,
+        source.library(),
+        source.sourceId(),
+        source.library(),
+        source.sourceId());
+  }
+
   private void recordRun(
       String actor,
       Instant start,

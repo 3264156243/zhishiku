@@ -5,30 +5,36 @@ import { BellOutlined, ReloadOutlined, ArrowRightOutlined } from "@ant-design/ic
 import { api } from "../api";
 import type { Library } from "../api";
 import "./WorkspaceOverview.css";
+import { filterNotices, noticeCursor, noticeSignal } from "../noticeFilters";
 
 interface Notice { key: string; kind: string; title: string; detail: string; documentId: number | null; revision: number | null; mentionId: number | null; read: boolean; accessRequestId?: number | null; libraryId?: number | null }
-interface Signals { asOf: string; incoming: number; incomingMore: boolean; returned: number; submissionsMore: boolean; governance: number; mentions: number; mentionsMore: boolean; accessRequests?: number; accessRequestsMore?: boolean; items: Notice[] }
-function useSignals(enabled = true) {
-  return useQuery({ queryKey: ["workspace-signals"], queryFn: ({ signal }) => api<Signals>("/workspace/signals", { signal }),
-    enabled, refetchInterval: enabled ? 5000 : false, gcTime: 0 });
+interface Signals { nextCursor?: string | null; asOf: string; incoming: number; incomingMore: boolean; returned: number; submissionsMore: boolean; governance: number; mentions: number; mentionsMore: boolean; accessRequests?: number; accessRequestsMore?: boolean; items: Notice[] }
+function useSignals(enabled = true, cursor?: string) {
+  return useQuery({ queryKey: cursor ? ["workspace-signals", cursor] : ["workspace-signals"], queryFn: ({ signal }) => api<Signals>("/workspace/signals" + noticeCursor(cursor), { signal: noticeSignal(signal) }),
+    enabled, retry: false, refetchOnReconnect: "always", refetchInterval: enabled ? 5000 : false, gcTime: 0 });
 }
-const labels: Record<string, string> = { REVIEW: "待审核", RETURNED: "已退回", GOVERNANCE: "有效期提醒", MENTION: "评论提及", ACCESS_REQUEST: "访问审批", ACCESS_RESULT: "申请结果", PARSE_RESULT: "解析结果", REVIEW_REMINDER: "审核催办" };
+const labels: Record<string, string> = { SYNC_FAILED: "同步失败", REVIEW: "待审核", RETURNED: "已退回", GOVERNANCE: "有效期提醒", MENTION: "评论提及", ACCESS_REQUEST: "访问审批", ACCESS_RESULT: "申请结果", PARSE_RESULT: "解析结果", REVIEW_REMINDER: "审核催办" };
 
 type OpenAccessRequests = (view: "mine" | "incoming", libraryId?: number, requestId?: number, signal?: AbortSignal) => Promise<boolean>;
 
-export function NotificationCenter({ enabled, read, openAccessRequests }: { enabled: boolean; openAccessRequests?: OpenAccessRequests; read: (id: number, comment?: number, signal?: AbortSignal, match?: undefined, revision?: number) => Promise<void> }) {
+export function NotificationCenter({ enabled, read, openAccessRequests, openConnectors }: { openConnectors: () => Promise<boolean>; enabled: boolean; openAccessRequests?: OpenAccessRequests; read: (id: number, comment?: number, signal?: AbortSignal, match?: undefined, revision?: number) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("全部");
   const [busy, setBusy] = useState<string>();
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
-  const query = useSignals(enabled);
+  const [pages, setPages] = useState<string[]>([]);
+  const cursor = pages.at(-1);
+  const first = useSignals(enabled);
+  const older = useSignals(enabled && open && !!cursor, cursor);
+  const query = cursor ? older : first;
+  const rows = filterNotices(query.data?.items ?? [], filter);
   const cache = useQueryClient();
   const { message } = App.useApp();
   const data = query.isError ? undefined : query.data;
-  const unread = data?.items.filter(i => !i.read).length ?? 0;
+  const unread = !first.isError && first.data?.items.some(i => !i.read);
   async function mark(item: Notice) {
-    await api(`/workspace/notifications/${item.key}/read`, { method: "POST" });
+    await api(`/workspace/notifications/${item.key}/read` + noticeCursor(cursor), { method: "POST", signal: noticeSignal() });
     await cache.invalidateQueries({ queryKey: ["workspace-signals"] });
   }
   async function openItem(item: Notice) {
@@ -37,7 +43,9 @@ export function NotificationCenter({ enabled, read, openAccessRequests }: { enab
     request.current = controller;
     setBusy(item.key);
     try {
-      if (item.accessRequestId != null) {
+      if (item.kind === "SYNC_FAILED") {
+        if (!await openConnectors()) return;
+      } else if (item.accessRequestId != null) {
         if (!openAccessRequests || !await openAccessRequests(item.kind === "ACCESS_REQUEST" ? "incoming" : "mine", item.libraryId ?? undefined, item.accessRequestId, controller.signal)) return;
       } else if (item.mentionId !== null) {
         const target = await api<{ documentId: number; commentId: number }>(`/comment-mentions/${item.mentionId}/target`, { signal: controller.signal });
@@ -50,22 +58,27 @@ export function NotificationCenter({ enabled, read, openAccessRequests }: { enab
     finally { if (request.current === controller) { request.current = null; setBusy(undefined); } }
   }
   return <>
-    <Badge dot={unread > 0} offset={[-5, 5]}>
-      <Button type="text" aria-label={unread > 0 ? "通知，有未读消息" : "通知"} icon={<BellOutlined />} onClick={() => setOpen(true)} />
+    <Badge dot={!!unread} offset={[-5, 5]}>
+      <Button type="text" aria-label={unread ? "通知，有未读消息" : "通知"} icon={<BellOutlined />} onClick={() => { setPages([]); setOpen(true); }} />
     </Badge>
     <Drawer title="通知" open={open} onClose={() => { request.current?.abort(); setBusy(undefined); setOpen(false); }} width={440} destroyOnHidden>
-      <div className="notification-tools"><Segmented value={filter} onChange={setFilter} options={["全部", "未读"]} />
+      <div className="notification-tools"><Segmented value={filter} onChange={setFilter} options={["全部", "未读", "待办"]} />
         <Button aria-label="刷新通知" icon={<ReloadOutlined />} loading={query.isFetching} onClick={() => void query.refetch()} /></div>
-      <p className="muted notification-caption">每类显示最近 20 项；已读不会完成待办。</p>
-      {query.isError ? <Alert type="error" showIcon message="通知加载失败" action={<Button onClick={() => void query.refetch()}>重试</Button>} />
+      <p className="muted notification-caption">筛选仅作用于当前页。标为已读后，待办仍会保留。</p>
+      {query.isError ? <Alert type="error" showIcon message="通知加载失败" action={<Space>{cursor && <Button onClick={() => setPages([])}>返回首页</Button>}<Button onClick={() => void query.refetch()}>重试</Button></Space>} />
         : !data ? <Skeleton active /> : <>
-          {(data.items.filter(i => filter !== "未读" || !i.read).length === 0) && <Empty description={filter === "未读" ? "暂无未读通知" : "暂无通知"} />}
-          <ul className="workspace-notices">{data.items.filter(i => filter !== "未读" || !i.read).map(item => <li key={item.key} className={item.read ? "notice-read" : ""}>
+          {(rows.length === 0) && <Empty description={filter === "未读" ? "暂无未读通知" : "暂无通知"} />}
+          <ul className="workspace-notices">{rows.map(item => <li key={item.key} className={item.read ? "notice-read" : ""}>
             <div><Tag color={item.read ? undefined : "blue"}>{labels[item.kind]}</Tag>{!item.read && <span className="notice-dot" aria-label="未读" />}</div>
             <strong>{item.title}</strong><p>{item.detail}</p>
             <Space><Button size="small" loading={busy === item.key} disabled={busy !== undefined && busy !== item.key} onClick={() => void openItem(item)}>查看</Button>
               {!item.read && <Button size="small" type="text" disabled={busy !== undefined} onClick={async () => { setBusy(item.key); try { await mark(item); } catch (e) { message.error((e as Error).message); } finally { setBusy(undefined); } }}>标为已读</Button>}</Space>
           </li>)}</ul>
+          {(cursor || data.nextCursor) && <Space>
+            <Button disabled={!cursor || !!busy} onClick={() => setPages(pages.slice(0, -1))}>上一页</Button>
+            第 {pages.length + 1} 页
+            <Button disabled={!data.nextCursor || !!busy} onClick={() => data.nextCursor && setPages([...pages, data.nextCursor])}>下一页</Button>
+          </Space>}
         </>}
     </Drawer>
   </>;

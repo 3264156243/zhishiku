@@ -657,6 +657,10 @@
   .task-row p, .notice-row p { color: var(--muted); line-height: 1.6; font-size: 13px; overflow-wrap: anywhere; }
   .notice-trigger { position: relative; }
   .unread-dot { position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: #d13b4f; }
+  .notice-tools { display: flex; gap: 4px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+  .notice-tools button { display: grid; place-items: center; min-height: 36px; padding: 0 12px; color: var(--muted); font-size: 14px; border-radius: 8px; }
+  .notice-tools button:last-child { margin-left: auto; }
+  .notice-tools button[aria-pressed=true], .notice-tools button:hover { color: var(--accent); background: color-mix(in srgb, currentColor 10%, transparent); }
   .notice-row { padding: 9px 5px 7px; overflow-wrap: anywhere; }
   .notice-row + .notice-row { border-top: 1px solid var(--line); }
   .notice-row strong { display: block; margin: 5px 0 3px; font-size: 14px; }

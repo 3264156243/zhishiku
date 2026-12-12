@@ -15,13 +15,15 @@ public class WorkspaceController {
   }
 
   @GetMapping("/signals")
-  public WorkspaceSignals.Result get(Principal actor) {
-    return signals.get(actor.getName());
+  public WorkspaceSignals.Result get(
+      Principal actor, @RequestParam(required = false) String cursor) {
+    return signals.get(actor.getName(), cursor);
   }
 
   @PostMapping("/notifications/{key}/read")
   @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void read(Principal actor, @PathVariable String key) {
-    signals.markRead(actor.getName(), key);
+  public void read(
+      Principal actor, @PathVariable String key, @RequestParam(required = false) String cursor) {
+    signals.markRead(actor.getName(), key, cursor);
   }
 }

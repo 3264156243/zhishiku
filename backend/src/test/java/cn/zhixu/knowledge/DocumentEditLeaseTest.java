@@ -34,6 +34,7 @@ class DocumentEditLeaseTest {
   @Autowired GovernanceService governance;
   @Autowired LibraryPermissionService permissions;
   @Autowired DocumentEditLeaseService leases;
+  @Autowired DocumentMetadataService metadata;
   @Autowired MockMvc mvc;
   @MockitoSpyBean Clock clock;
   String owner, a, b, reader, admin;
@@ -223,6 +224,74 @@ class DocumentEditLeaseTest {
     assertEquals(409, failure(() -> create(b, null)));
     leases.release(a, document, proof(grant));
     assertTrue(create(b, null) > 1);
+  }
+
+  @Test
+  void metadataRequiresTheHoldingWindowAndRejectsOldVersionsEvenWhenLeased() {
+    long initial = version();
+    var grant = leases.acquire(a, document);
+    assertEquals(409, failure(() -> metadata.saveMetadata(a, document, "同账号另一页", "", "", initial)));
+    assertEquals(
+        409,
+        failure(() -> metadata.saveMetadataV2(b, document, "其他编辑", "", "", initial, "INTERNAL")));
+    assertEquals(
+        409,
+        failure(() -> metadata.saveMetadata(b, document, "借用凭证", "", "", initial, proof(grant))));
+    assertEquals(initial, version());
+    metadata.saveMetadataV2(a, document, "已保存", "资料室", "作者", initial, "SENSITIVE", proof(grant));
+    assertEquals(
+        409,
+        failure(() -> metadata.saveMetadata(a, document, "旧版本覆盖", "", "", initial, proof(grant))));
+    var latest = metadata.read(b, document);
+    assertEquals(initial + 1, latest.version());
+    assertEquals("已保存", latest.title());
+    assertEquals("SENSITIVE", latest.securityLevel());
+    assertEquals("资料室", latest.source());
+    assertEquals("作者", latest.attribution());
+    assertEquals(id(a), leases.get(b, document).holderId());
+  }
+
+  @Test
+  void expiredMetadataProofCannotBeReplayedAfterExpiryOrReacquisition() throws Exception {
+    var previous = leases.acquire(a, document);
+    long initial = version();
+    doReturn(start.plusSeconds(300)).when(clock).instant();
+    assertEquals(
+        409,
+        failure(() -> metadata.saveMetadata(a, document, "过期", "", "", initial, proof(previous))));
+    var next = leases.acquire(b, document);
+    assertEquals(
+        409,
+        failure(() -> metadata.saveMetadata(a, document, "过期", "", "", initial, proof(previous))));
+    metadata.saveMetadata(b, document, "新占用", "", "", initial, proof(next));
+    leases.release(b, document, proof(next));
+    metadata.saveMetadata(a, document, "兼容旧编辑器", "", "", version());
+    assertEquals("兼容旧编辑器", metadata.read(a, document).title());
+    long draft = content.upload(owner, library, "草稿.md", bytes("草稿正文"));
+    metadata.saveMetadataV2(owner, draft, "新草稿标题", "", "", 0, "INTERNAL");
+    assertEquals("新草稿标题", metadata.read(owner, draft).title());
+  }
+
+  @Test
+  void bothHttpMetadataRoutesEnforceTheSameLeaseAsRevisionWrites() throws Exception {
+    var grant = leases.acquire(a, document);
+    for (String suffix : List.of("/metadata", "/metadata/v2")) {
+      String endpoint = "/api/documents/" + document + suffix;
+      String data =
+          "{\"title\":\"test\",\"source\":\"\",\"attribution\":\"\",\"version\":"
+              + version()
+              + (suffix.endsWith("/v2") ? ",\"securityLevel\":\"INTERNAL\"}" : "}");
+      var request =
+          put(endpoint)
+              .with(user(a))
+              .session(session())
+              .with(csrf())
+              .contentType("application/json")
+              .content(data);
+      mvc.perform(request).andExpect(status().isConflict());
+      mvc.perform(request.header("X-Edit-Lease", grant.token())).andExpect(status().isBadRequest());
+      mvc.perform(request.header("X-Edit-Fence", grant.fence())).andExpect(status().isOk());
+    }
   }
 
   @Test

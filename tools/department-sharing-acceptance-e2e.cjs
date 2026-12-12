@@ -1,4 +1,4 @@
-// node tools/department-sharing-acceptance-e2e.cjs 051-01|051-02|051-03|053-01|053-02|053-03
+// node tools/department-sharing-acceptance-e2e.cjs 051-01 (also 053, 054, 055 and cases 02/03)
 // A new loopback API, in-memory H2 database and Edge context for each original case.
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
@@ -12,10 +12,13 @@ const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '..');
 const local = path.join(root, '.local');
 const selected = process.argv[2];
-assert(/^05[13]-0[123]$/.test(selected || ''), 'Choose a TC-051 or TC-053 case');
+assert(/^05[1345]-0[123]$/.test(selected || ''), 'Choose a TC-051, 053, 054 or 055 case');
 const comments = selected.startsWith('053-');
+const notifications = selected.startsWith('054-');
+const leases = selected.startsWith('055-');
+const round = notifications || leases ? 149 : 148;
 const caseId = 'TC-' + selected;
-const run = fs.mkdtempSync(path.join(local, 'round148-' + selected + '-'));
+const run = fs.mkdtempSync(path.join(local, 'round' + round + '-' + selected + '-'));
 const playwright = process.env.PLAYWRIGHT_MODULE || path.join(
   fs.readFileSync(path.join(local, 'p5-current-acceptance-path.txt'), 'utf8').trim(),
   'node_modules/playwright',
@@ -39,7 +42,7 @@ const button = (within, name) => within.getByRole('button', { name, exact: true 
 const pass = name => { checks.push({ name, status: 'passed' }); console.log('PASS ' + name); };
 
 function javaClasspath() {
-  const report = path.join(root, 'backend/target/surefire-reports/TEST-cn.zhixu.knowledge.ConversationTest.xml');
+  const report = path.join(root, 'backend/target/surefire-reports/TEST-cn.zhixu.knowledge.WorkspaceSignalsTest.xml');
   const xml = fs.readFileSync(report, 'utf8');
   const value = xml.match(/<property name="java\.class\.path" value="([^"]+)"/u)?.[1];
   assert(value && value.includes('h2-') && value.includes('test-classes'), 'Run Maven test compilation before the fixture');
@@ -400,7 +403,11 @@ async function main() {
   assert.deepEqual(baseline, { schema: 93, notes: 0, users: 1, libraries: 0, writingCalls: 0 });
   const ctx = await seed(admin);
   await startBrowser();
-  if (comments) await require('./document-comments-acceptance-e2e.cjs')(
+  const helpers = { ...ctx, selected, caseId, call, hit, login, account, openAs, button, screenshot, pass,
+    title, body, name, delay, ui, browser, secrets };
+  if (notifications) await require('./workspace-notifications-acceptance-e2e.cjs')(helpers);
+  else if (leases) await require('./edit-lease-acceptance-e2e.cjs')(helpers);
+  else if (comments) await require('./document-comments-acceptance-e2e.cjs')(
     selected, { ...ctx, call, openAs, button, screenshot, pass, title });
   else if (selected === '051-01') await caseNormal(ctx);
   else if (selected === '051-02') await caseDenied(ctx);
@@ -431,11 +438,12 @@ main().catch(error => {
     failure ??= tidy(error);
     console.error('FAIL cleanup ' + failure);
   }
-  const series = comments ? 'document-comments' : 'department-sharing';
+  const series = { '051': 'department-sharing', '053': 'document-comments',
+    '054': 'workspace-notifications', '055': 'edit-lease' }[selected.slice(0, 3)];
   const destination = path.join(root, 'docs/evidence', series + '-acceptance-' + selected + '-summary.json');
   const status = failure ? 'failed' : 'passed';
   const result = {
-    round: 148, recordedAt: new Date().toISOString(), status,
+    round, recordedAt: new Date().toISOString(), status,
     case: { id: caseId, status, actual: checks.map(check => check.name).join('。'), unmet: [] },
     environment: {
       database: 'isolated H2 MySQL mode', schema: baseline?.schema, initialEmptyBaseline: baseline?.users === 1 && !baseline.libraries,

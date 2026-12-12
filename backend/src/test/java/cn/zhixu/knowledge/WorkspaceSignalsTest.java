@@ -153,6 +153,32 @@ class WorkspaceSignalsTest {
     assertEquals(20, result.incoming());
     assertTrue(result.incomingMore());
     assertEquals(20, result.items().size());
+    assertNotNull(result.nextCursor());
+    var older = signals.get(reviewer, result.nextCursor());
+    assertEquals(2, older.incoming());
+    assertNull(older.nextCursor());
+    assertTrue(older.items().stream().noneMatch(result.items()::contains));
+    var key = older.items().getFirst().key();
+    signals.markRead(reviewer, key, result.nextCursor());
+    assertTrue(signals.get(reviewer, result.nextCursor()).items().getFirst().read());
+    assertEquals(
+        404,
+        assertThrows(ApiException.class, () -> signals.markRead(outsider, key, result.nextCursor()))
+            .status);
+    content.revoke(owner, library, id(reviewer));
+    assertTrue(signals.get(reviewer, result.nextCursor()).items().isEmpty());
+    assertEquals(
+        404,
+        assertThrows(ApiException.class, () -> signals.markRead(reviewer, key, result.nextCursor()))
+            .status);
+  }
+
+  @Test
+  void invalidCursorCannotBecomeAnUnboundedQuery() {
+    for (String cursor : List.of("", "-1.0.0.0.0.0", "9223372036854775808.0.0.0.0.0", "1.2.3")) {
+      assertEquals(
+          400, assertThrows(ApiException.class, () -> signals.get(reviewer, cursor)).status);
+    }
   }
 
   @Test

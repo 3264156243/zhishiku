@@ -1,3 +1,4 @@
+import { noticeCursor, noticeSignal } from '../../noticeFilters'
 import { previewPath } from '../../reading/OriginalPreview'
 import type { Preview } from '../../reading/OriginalPreview'
 import { ApiError, readGeneration, retrievalBody, scopeParams, searchParams } from './protocol'
@@ -278,9 +279,9 @@ export const client = {
     ...(libraryIds.length === 1 ? { libraryId: libraryIds[0] } : libraryIds.length > 1 ? { libraryIds } : {}),
   })),
   removeSearchHistory: (id?: number) => api<void>('/search/history' + (id == null ? '' : '/' + id), { method: 'DELETE' }),
-  workspaceSignals: (signal?: AbortSignal) => api<WorkspaceSignals>('/workspace/signals', { signal }),
-  readNotice: (key: string, signal?: AbortSignal) =>
-    api<void>(`/workspace/notifications/${encodeURIComponent(key)}/read`, { method: 'POST', signal }),
+  workspaceSignals: (signal?: AbortSignal, cursor?: string) => api<WorkspaceSignals>('/workspace/signals' + noticeCursor(cursor), { signal: noticeSignal(signal) }),
+  readNotice: (key: string, signal?: AbortSignal, cursor?: string) =>
+    api<void>(`/workspace/notifications/${encodeURIComponent(key)}/read` + noticeCursor(cursor), { method: 'POST', signal: noticeSignal(signal) }),
   mentionTarget: (id: number, signal?: AbortSignal) =>
     api<{ documentId: number; commentId: number }>(`/comment-mentions/${id}/target`, { signal }),
   myRequests: (before?: number, signal?: AbortSignal) =>

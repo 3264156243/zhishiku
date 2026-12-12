@@ -36,6 +36,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class ConnectorServiceTest {
   @Autowired ConnectorService connector;
+  @Autowired cn.zhixu.knowledge.notification.WorkspaceSignals signals;
   @Autowired ContentRepository repository;
   @Autowired ContentService content;
   @Autowired GovernanceService governance;
@@ -351,6 +352,26 @@ class ConnectorServiceTest {
     batch(1);
     connector.sync(owner);
     assertNull(connector.history(owner, 1, null).activeFailure());
+  }
+
+  @Test
+  void failedSyncHasOnePrivateNoticeUntilProgressIsCommitted() throws Exception {
+    batch(1);
+    assertThrows(ApiException.class, () -> connector.sync(owner));
+    var notice = signals.get(owner).items().getFirst();
+    assertEquals("SYNC_FAILED", notice.kind());
+    assertNull(notice.documentId());
+    assertFalse(notice.detail().contains("policy-source"));
+    assertTrue(signals.get(reviewer).items().isEmpty());
+    assertTrue(signals.get(nonOwner).items().isEmpty());
+    assertThrows(ApiException.class, () -> connector.sync(owner));
+    assertEquals(List.of(notice), signals.get(owner).items());
+    batch(0);
+    connector.sync(owner);
+    assertTrue(signals.get(owner).items().isEmpty());
+    batch(2);
+    assertThrows(ApiException.class, () -> connector.sync(owner));
+    assertNotEquals(notice.key(), signals.get(owner).items().getFirst().key());
   }
 
   @Test

@@ -1,5 +1,6 @@
 package cn.zhixu.knowledge.web;
 
+import cn.zhixu.knowledge.content.DocumentEditLeaseService;
 import cn.zhixu.knowledge.content.DocumentMetadataService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -41,14 +42,19 @@ public class DocumentMetadataController {
 
   @PutMapping("/metadata")
   public void metadata(
-      Principal actor, @PathVariable long id, @Valid @RequestBody Metadata request) {
+      Principal actor,
+      @PathVariable long id,
+      @RequestHeader(value = "X-Edit-Lease", required = false) String token,
+      @RequestHeader(value = "X-Edit-Fence", required = false) String fence,
+      @Valid @RequestBody Metadata request) {
     service.saveMetadata(
         actor.getName(),
         id,
         request.title(),
         request.source(),
         request.attribution(),
-        request.version());
+        request.version(),
+        DocumentEditLeaseService.proof(token, fence));
   }
 
   @PutMapping("/validity")
@@ -65,7 +71,11 @@ public class DocumentMetadataController {
 
   @PutMapping("/metadata/v2")
   public void classifiedMetadata(
-      Principal actor, @PathVariable long id, @Valid @RequestBody ClassifiedMetadata request) {
+      Principal actor,
+      @PathVariable long id,
+      @RequestHeader(value = "X-Edit-Lease", required = false) String token,
+      @RequestHeader(value = "X-Edit-Fence", required = false) String fence,
+      @Valid @RequestBody ClassifiedMetadata request) {
     service.saveMetadataV2(
         actor.getName(),
         id,
@@ -73,6 +83,7 @@ public class DocumentMetadataController {
         request.source(),
         request.attribution(),
         request.version(),
-        request.securityLevel());
+        request.securityLevel(),
+        DocumentEditLeaseService.proof(token, fence));
   }
 }

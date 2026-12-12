@@ -57,6 +57,7 @@ public class DocumentMetadataService {
   private final SearchIndexRepository index;
   private final Clock clock;
   private final DocumentMetadataHistoryService history;
+  private final DocumentEditLeaseService editLeases;
 
   public DocumentMetadataService(
       JdbcTemplate jdbc,
@@ -65,7 +66,8 @@ public class DocumentMetadataService {
       AuditService audit,
       SearchIndexRepository index,
       Clock clock,
-      DocumentMetadataHistoryService history) {
+      DocumentMetadataHistoryService history,
+      DocumentEditLeaseService editLeases) {
     this.jdbc = jdbc;
     this.content = content;
     this.accounts = accounts;
@@ -73,6 +75,7 @@ public class DocumentMetadataService {
     this.index = index;
     this.clock = clock;
     this.history = history;
+    this.editLeases = editLeases;
   }
 
   private long user(String actor) {
@@ -195,7 +198,19 @@ public class DocumentMetadataService {
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public void saveMetadata(
       String actor, long document, String title, String source, String attribution, long version) {
-    saveMetadata(actor, document, title, source, attribution, version, null, false);
+    saveMetadata(actor, document, title, source, attribution, version, null);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public void saveMetadata(
+      String actor,
+      long document,
+      String title,
+      String source,
+      String attribution,
+      long version,
+      DocumentEditLeaseService.Proof proof) {
+    saveMetadata(actor, document, title, source, attribution, version, null, false, proof);
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -207,7 +222,20 @@ public class DocumentMetadataService {
       String attribution,
       long version,
       String securityLevel) {
-    saveMetadata(actor, document, title, source, attribution, version, securityLevel, true);
+    saveMetadataV2(actor, document, title, source, attribution, version, securityLevel, null);
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public void saveMetadataV2(
+      String actor,
+      long document,
+      String title,
+      String source,
+      String attribution,
+      long version,
+      String securityLevel,
+      DocumentEditLeaseService.Proof proof) {
+    saveMetadata(actor, document, title, source, attribution, version, securityLevel, true, proof);
   }
 
   private void saveMetadata(
@@ -218,8 +246,14 @@ public class DocumentMetadataService {
       String attribution,
       long version,
       String securityLevel,
-      boolean changeSecurity) {
-    writable(actor, document, false);
+      boolean changeSecurity,
+      DocumentEditLeaseService.Proof proof) {
+    var target = writable(actor, document, false);
+    // Drafts and pending imports have no lease. Never downgrade a submitted proof to a legacy
+    // write.
+    if (proof != null
+        || ("PUBLISHED".equals(target.status()) && "READY".equals(target.parseState())))
+      editLeases.checkWrite(actor, document, proof);
     if (changeSecurity
         && (securityLevel == null
             || !java.util.Set.of("INTERNAL", "SENSITIVE", "CONFIDENTIAL").contains(securityLevel)))
@@ -242,6 +276,7 @@ public class DocumentMetadataService {
         document);
     index.rebuild(document);
     history.record(actor, document, "METADATA_SAVED", before);
+    if (proof != null) editLeases.checkWrite(actor, document, proof);
     audit.record(actor, "DOCUMENT_METADATA_SAVED", "DOCUMENT", document);
   }
 

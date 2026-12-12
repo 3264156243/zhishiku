@@ -17,6 +17,7 @@ import { api, ApiError, json } from "../api";
 import type { Document, Library } from "../api";
 import "./DocumentMetadata.css";
 import MetadataHistory from "./MetadataHistory";
+import { EditLease, useEditLease } from "./EditLease";
 import { securityLevels } from "../securityLevels";
 import type { SecurityLevel } from "../securityLevels";
 
@@ -111,6 +112,10 @@ export default function DocumentMetadata({
       || replacement !== (snapshot.replacementDocumentId ?? undefined) || removeRestricted);
   const changed = !!snapshot && (conflict || !!metadata.data && metadata.data.version !== snapshot.version);
   const editable = !!metadata.data && (editing === "metadata" ? metadata.data.canEdit : metadata.data.canManageValidity);
+  const leaseEnabled = editing === "metadata" && snapshot?.documentId === document.id &&
+    document.status === "PUBLISHED" && document.parseState === "READY";
+  const lease = useEditLease(document.id, leaseEnabled && !hidden, true);
+  const blocked = changed || metadata.isError || !editable || (leaseEnabled && !lease.canWrite);
   useEffect(() => {
     onDraftState?.(dirty, busy);
     const active = dirty || busy;
@@ -184,7 +189,7 @@ export default function DocumentMetadata({
     else void load();
   }
   async function save() {
-    if (!snapshot || busy || hidden || metadata.isError || !editable || changed) return;
+    if (!snapshot || snapshot.documentId !== document.id || busy || hidden || blocked) return;
     setError("");
     try {
       let body: unknown;
@@ -230,9 +235,10 @@ export default function DocumentMetadata({
         };
       }
       setBusy(true);
+      const options = json("PUT", body);
       await api(
         `/documents/${document.id}/${editing === "metadata" ? "metadata/v2" : "validity"}`,
-        json("PUT", body),
+        leaseEnabled ? { ...options, headers: { ...options.headers, ...lease.headers() } } : options,
       );
       clearDraft();
       message.success(
@@ -249,13 +255,13 @@ export default function DocumentMetadata({
         failure instanceof ApiError &&
         [401, 403, 404].includes(failure.status)
       ) {
-        setEditing(undefined);
-        setSnapshot(undefined);
+        clearDraft();
         await metadata.refetch();
       } else if (failure instanceof ApiError && failure.status === 409) {
-        setConflict(true);
-        setError("资料已被其他操作修改，当前草稿已保留。请核对后载入最新资料。");
-        await metadata.refetch();
+        if (leaseEnabled) void lease.refresh();
+        const latest = await metadata.refetch();
+        if (latest.data && latest.data.version !== snapshot.version) setConflict(true);
+        else setError(failure.message + "。当前草稿已保留，请核对后重试。");
       } else
         setError(
           failure instanceof Error ? failure.message : "保存未完成，请重试",
@@ -362,13 +368,14 @@ export default function DocumentMetadata({
         okText="保存"
         cancelText="取消"
         confirmLoading={busy}
-        okButtonProps={{ disabled: changed || metadata.isError || !editable }}
+        okButtonProps={{ disabled: blocked }}
         cancelButtonProps={{ disabled: busy }}
         closable={!busy}
         keyboard={!busy}
         maskClosable={!busy}
         destroyOnHidden
       >
+        {leaseEnabled && <EditLease lease={lease} disabled={busy || metadata.isError} dirty={dirty} />}
         {changed && <Alert className="content-alert" type="warning" showIcon message="资料已有新版本，当前草稿未覆盖"
           description="核对并复制需要保留的内容，再载入最新资料继续编辑。"
           action={<Button onClick={reload} loading={metadata.isFetching}>载入最新资料</Button>} />}
@@ -383,7 +390,7 @@ export default function DocumentMetadata({
           />
         )}
         {editing === "metadata" ? (
-          <Form layout="vertical">
+          <Form layout="vertical" disabled={busy || blocked}>
             <Form.Item label="资料密级" required extra="密级用于资料管理，实际访问仍按知识库和资料授权控制。">
               <Select aria-label="资料密级" value={securityLevel} placeholder="请选择资料密级"
                 options={Object.entries(securityLevels).map(([value, label]) => ({ value, label }))}

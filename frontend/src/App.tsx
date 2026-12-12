@@ -127,7 +127,8 @@ export default function App() {
     setReader(undefined);
     setPage(managementEntry ? "reviews" : "home");
   }
-  const [page, setPage] = useState(managementEntry ? "reviews" : "home");
+  const requestedPage = managementEntry ? new URLSearchParams(location.search).get("page") : null;
+  const [page, setPage] = useState(requestedPage === "connectors" || requestedPage === "accessRequests" ? requestedPage : managementEntry ? "reviews" : "home");
   const [reviewView, setReviewView] = useState<"incoming" | "mine">("incoming");
   const [libraryId, setLibraryId] = useState<number>();
   const [loginError, setLoginError] = useState("");
@@ -176,7 +177,7 @@ export default function App() {
   const [groupsDirty, setGroupsDirty] = useState(false);
   const [qualityDirty, setQualityDirty] = useState(false);
   const [governanceDirty, setGovernanceDirty] = useState(false);
-  const [accessTarget, setAccessTarget] = useState<{ view: "mine" | "incoming"; libraryId?: number; requestId?: number; generation: number }>({ view: "mine", generation: 0 });
+  const [accessTarget, setAccessTarget] = useState<{ view: "mine" | "incoming"; libraryId?: number; requestId?: number; generation: number }>({ view: requestedPage === "accessRequests" ? "incoming" : "mine", generation: 0 });
   const readerDrafts = useRef(new Set<string>());
   const [readerDirty, setReaderDirty] = useState(false);
   useEffect(() => {
@@ -655,7 +656,7 @@ export default function App() {
   ];
   const heading = page === "audit" ? "操作审计" : navigation.find((x) => x.id === page)?.label ?? "工作台";
   const readerLibrary = libraries.isError ? undefined : libraries.data?.find(l => l.id === reader?.libraryId);
-  const toolbarActions = <Space size={6}><ThemeSwitcher /><NotificationCenter enabled={inWorkspace} read={read} openAccessRequests={openAccessRequests} />
+  const toolbarActions = <Space size={6}><ThemeSwitcher /><NotificationCenter openConnectors={() => navigate("connectors")} enabled={inWorkspace} read={read} openAccessRequests={openAccessRequests} />
             <Dropdown destroyOnHidden trigger={["click"]} menu={{ items: [
               { key: "identity", label: user.displayName + " · " + (user.systemRole === "ADMIN" ? "系统管理员" : "企业成员"), disabled: true },
               ...(managementEntry ? [{ key: "employee-workspace", label: "返回员工工作台", icon: <HomeOutlined aria-hidden /> }] : []),

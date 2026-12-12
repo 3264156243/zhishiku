@@ -130,6 +130,7 @@ export function Workspace({ user, logout, logoutBusy, logoutError, adminUrl, dar
   const conversationList = useQuery({ queryKey: ['conversations'], queryFn: ({ signal }) => client.listConversations(signal), refetchInterval: 10_000 })
   const signalQuery = useQuery({
     queryKey: signalsKey, queryFn: ({ signal }) => client.workspaceSignals(signal), refetchInterval: 10_000,
+    refetchOnReconnect: 'always', retry: false,
   })
   const detailQuery = useQuery({
     queryKey: detailKey(activeId ?? 0),

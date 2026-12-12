@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Bell, FileText, Star } from 'lucide-react'
+import { ArrowRight, Bell, FileText, Star, RefreshCw } from 'lucide-react'
+import { filterNotices } from '../noticeFilters'
 import { aborted, client, problem } from './data/api'
 import { accessPermissionLabel, refreshAccess } from './data/access'
 import type { Library, Notice, PersonalRequest, WorkspaceSignals } from './data/types'
@@ -226,10 +227,11 @@ export function TasksPage({ signals, signalError, reloadSignals, read, target, l
 }
 
 const noticeLabels: Record<string, string> = {
+  SYNC_FAILED: '同步失败',
   REVIEW: '待审核', RETURNED: '已退回', GOVERNANCE: '有效期提醒', MENTION: '评论提及',
   ACCESS_REQUEST: '访问审批', ACCESS_RESULT: '申请结果', PARSE_RESULT: '解析结果', REVIEW_REMINDER: '审核催办',
 }
-const managementKinds = new Set(['REVIEW', 'REVIEW_REMINDER', 'ACCESS_REQUEST'])
+const managementKinds = new Set(['REVIEW', 'REVIEW_REMINDER', 'ACCESS_REQUEST', 'SYNC_FAILED'])
 
 export function Notifications({ signals, error, retry, adminUrl, read, openTask }: {
   signals?: WorkspaceSignals; error?: string; retry: () => void; adminUrl?: string
@@ -240,12 +242,25 @@ export function Notifications({ signals, error, retry, adminUrl, read, openTask 
   const [pending, setPending] = useState<string>()
   const [noticeError, setNoticeError] = useState('')
   const operation = useRef<AbortController>(null)
-  const rows = error ? [] : signals?.items ?? []
-  const unread = rows.filter(item => !item.read).length
+  const [filter, setFilter] = useState('全部')
+  const [cursors, setCursors] = useState<string[]>([])
+  const cursor = cursors.at(-1)
+  const older = useQuery({
+    queryKey: [...signalsKey, 'page', cursor], enabled: open && !!cursor,
+    queryFn: ({ signal }) => client.workspaceSignals(signal, cursor),
+    refetchInterval: 10000, refetchOnReconnect: 'always', retry: false, gcTime: 0,
+  })
+  const pageError = cursor ? older.isError ? problem(older.error) : undefined : error
+  const page = pageError ? undefined : cursor ? older.data : signals
+  const refresh = () => cursor ? void older.refetch() : retry()
+  const rows = filterNotices(page?.items ?? [], filter)
+  const unread = signals?.items.some(item => !item.read)
 
   useEffect(() => () => operation.current?.abort(), [])
 
   function close() {
+    setCursors([])
+    setFilter('全部')
     operation.current?.abort()
     operation.current = null
     setPending(undefined)
@@ -263,14 +278,17 @@ export function Notifications({ signals, error, retry, adminUrl, read, openTask 
       const mention = follow && item.mentionId != null ? await client.mentionTarget(item.mentionId, signal) : undefined
       const id = mention?.documentId ?? item.documentId
       if (!item.read) {
-        await client.readNotice(item.key, signal)
+        await client.readNotice(item.key, signal, cursor)
         void cache.invalidateQueries({ queryKey: signalsKey })
       }
       signal.throwIfAborted()
       if (!follow) return
       close()
       if (managementKinds.has(item.kind) && adminUrl) {
-        window.location.assign(adminUrl)
+        const url = new URL(adminUrl, location.href)
+        if (item.kind === 'SYNC_FAILED') url.searchParams.set('page', 'connectors')
+        if (item.kind === 'ACCESS_REQUEST') url.searchParams.set('page', 'accessRequests')
+        window.location.assign(url.href)
       } else if (item.kind === 'ACCESS_RESULT' && item.accessRequestId != null) {
         openTask({ kind: 'request', id: item.accessRequestId })
       } else if (item.kind === 'PARSE_RESULT' && id != null) {
@@ -300,11 +318,16 @@ export function Notifications({ signals, error, retry, adminUrl, read, openTask 
       <Bell size={18} />{!!unread && <span className="unread-dot" />}
     </button>
     {open && <Modal title="通知" className="info-modal" onClose={close}>
-      <div className="panel-body notice-list">
+      <div className="notice-tools">
+        {['全部', '未读', '待办'].map(value => <button type="button" key={value} aria-pressed={value === filter}
+          onClick={() => setFilter(value)}>{value}</button>)}
+        <button type="button" aria-label="刷新通知" onClick={refresh}><RefreshCw size={16} /></button>
+      </div>
+      <div className="panel-body notice-list" key={cursor ?? 'first'}>
         {noticeError && <Feedback error={noticeError} />}
-        {error ? <Feedback error={error} retry={retry} />
-          : !signals ? <Feedback loading="正在读取通知…" />
-          : !rows.length ? <p className="empty">暂无通知。</p>
+        {pageError ? <Feedback error={pageError} retry={refresh} />
+          : !page ? <Feedback loading="正在读取通知…" />
+          : !rows.length ? <p className="empty">本页暂无{filter === '全部' ? '' : filter}通知。</p>
           : rows.map(item => <article className="notice-row" key={item.key}>
             <div className="notice-meta"><span className="source-tag">{noticeLabels[item.kind] ?? '通知'}</span>
               <span className="updated">{item.read ? '已读' : '未读'}</span>
@@ -317,6 +340,9 @@ export function Notifications({ signals, error, retry, adminUrl, read, openTask 
               {!item.read && <button type="button" className="back-link" disabled={!!pending} onClick={() => void act(item)}>标为已读</button>}
             </div>
           </article>)}
+        <TaskPager page={cursors.length + 1} hasNext={!!page?.nextCursor} pending={!!pending}
+          previous={() => setCursors(values => values.slice(0, -1))}
+          next={() => { if (page?.nextCursor) setCursors([...cursors, page.nextCursor]) }} />
       </div>
     </Modal>}
   </>
