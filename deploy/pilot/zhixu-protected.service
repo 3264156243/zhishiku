@@ -1,0 +1,16 @@
+[Unit]
+Description=Zhixu on encrypted storage
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/opt/zhixu-pilot
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/zhixu-pilot
+ExecStart=/usr/bin/python3 /opt/zhixu-pilot/preflight.py start
+ExecStop=/usr/bin/python3 /opt/zhixu-pilot/preflight.py stop
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

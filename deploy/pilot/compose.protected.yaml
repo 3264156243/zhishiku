@@ -1,0 +1,10 @@
+# Use together with compose.yaml and zhixu-protected.service.
+services:
+  db:
+    restart: "no"
+  api:
+    restart: "no"
+  processor:
+    restart: "no"
+  web:
+    restart: "no"

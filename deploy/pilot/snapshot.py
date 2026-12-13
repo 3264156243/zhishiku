@@ -47,7 +47,10 @@ def run(args, *, data=None, output=None, source=None, timeout=120, check=True):
 
 
 def compose(*args, **kwargs):
-    return run(["docker", "compose", "--project-name", "zhixu-pilot", *args], **kwargs)
+    return run(["docker", "compose", "--project-name", "zhixu-pilot", *PROFILE, *args], **kwargs)
+
+
+PROFILE = []
 
 
 def mysql(container, secret, tool, *options, file_limit=None, **kwargs):
@@ -233,11 +236,16 @@ def drill(snapshot):
         password.chmod(0o444)
         secret = "/run/secrets/mysql-root"
         started = False
+        mounts = []
+        if PROFILE:
+            database = folder / "mysql"
+            database.mkdir(mode=0o700)
+            mounts = ["--mount", f"type=bind,src={database},dst=/var/lib/mysql"]
         try:
             run(["docker", "run", "-d", "--rm", "--name", name, "--network", "none",
                  "--memory", "384m", "--memory-swap", "384m", "--cpus", "0.5",
                  "--label", "zhixu.purpose=restore-drill", "--mount",
-                 f"type=bind,src={password},dst={secret},readonly",
+                 f"type=bind,src={password},dst={secret},readonly", *mounts,
                  "-e", f"MYSQL_ROOT_PASSWORD_FILE={secret}", "-e", "MYSQL_ROOT_HOST=localhost",
                  "-e", f"MYSQL_DATABASE={SCHEMA}", image, "--performance-schema=OFF",
                  "--innodb-buffer-pool-size=64M", "--innodb-redo-log-capacity=64M", "--disable-log-bin",
@@ -276,6 +284,7 @@ def drill(snapshot):
 
 
 def main():
+    global PROFILE
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -285,6 +294,12 @@ def main():
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--key-version")
     args = parser.parse_args()
+    if Path("/etc/zhixu/protected").exists():
+        import preflight
+        if not args.key_file or not args.key_version:
+            parser.error("Encrypted backups required.")
+        preflight.storage(PILOT)
+        PROFILE = preflight.compose_files(PILOT)
     protection = None
     if args.key_file is not None or args.key_version is not None:
         import snapshot_vault

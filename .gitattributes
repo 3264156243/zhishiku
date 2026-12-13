@@ -1,0 +1,3 @@
+deploy/pilot/*.py text eol=lf
+deploy/pilot/*.service text eol=lf
+deploy/pilot/public/* text eol=lf
