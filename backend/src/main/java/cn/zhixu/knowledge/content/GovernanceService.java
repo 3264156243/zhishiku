@@ -45,6 +45,7 @@ public class GovernanceService {
   private final ContentRepository content;
   private final AccountService accounts;
   private final AuditService audit;
+  private final cn.zhixu.knowledge.security.SensitiveOutput masking;
   private final int retentionDays;
   private final cn.zhixu.knowledge.storage.LocalObjectStore storage;
   private final ParserClient parser;
@@ -56,6 +57,7 @@ public class GovernanceService {
       ContentRepository content,
       AccountService accounts,
       AuditService audit,
+      cn.zhixu.knowledge.security.SensitiveOutput masking,
       @Value("${knowledge.recycle-retention-days:30}") int retentionDays,
       cn.zhixu.knowledge.storage.LocalObjectStore storage,
       ParserClient parser,
@@ -65,6 +67,7 @@ public class GovernanceService {
     this.content = content;
     this.accounts = accounts;
     this.audit = audit;
+    this.masking = masking;
     this.retentionDays = retentionDays;
     this.storage = storage;
     this.parser = parser;
@@ -190,13 +193,13 @@ public class GovernanceService {
     long user = accounts.require(actor).id();
     Instant cutoff = restoreCutoff().toInstant();
     return jdbc.query(
-        "SELECT l.id,l.name,l.version,l.deleted_at,l.used_bytes,l.state_before_delete FROM knowledge_library l WHERE"
-            + " l.state='DELETED' AND EXISTS (SELECT 1 FROM app_user u WHERE u.id=? AND"
-            + " (l.library_type<>'PERSONAL' OR l.owner_id=u.id) AND"
-            + " u.enabled=TRUE AND u.must_change_password=FALSE AND (u.system_role='ADMIN' OR"
-            + " EXISTS (SELECT 1 FROM library_member m WHERE m.library_id=l.id AND m.user_id=u.id"
-            + " AND (m.member_role='OWNER' OR COALESCE(m.can_manage,FALSE))))) ORDER BY"
-            + " l.deleted_at DESC LIMIT 100",
+        "SELECT l.id,l.name,l.version,l.deleted_at,l.used_bytes,l.state_before_delete FROM"
+            + " knowledge_library l WHERE l.state='DELETED' AND EXISTS (SELECT 1 FROM app_user u"
+            + " WHERE u.id=? AND (l.library_type<>'PERSONAL' OR l.owner_id=u.id) AND u.enabled=TRUE"
+            + " AND u.must_change_password=FALSE AND (u.system_role='ADMIN' OR EXISTS (SELECT 1"
+            + " FROM library_member m WHERE m.library_id=l.id AND m.user_id=u.id AND"
+            + " (m.member_role='OWNER' OR COALESCE(m.can_manage,FALSE))))) ORDER BY l.deleted_at"
+            + " DESC LIMIT 100",
         (row, index) ->
             new RecycledLibrary(
                 row.getLong(1),
@@ -390,6 +393,7 @@ public class GovernanceService {
     content.requireReadable(documentId, user);
     document = content.metadata(documentId);
     if (!content.canDownload(document.libraryId(), user)) throw ApiException.forbidden();
+    masking.requireOriginal(actor);
     try (var body = verifiedOriginal(document)) {
       requireDownloadAccount(actor);
       content.requireReadable(documentId, user);
@@ -410,6 +414,7 @@ public class GovernanceService {
     var document = content.metadata(documentId);
     if (document.contentRevision() != revision) throw new ApiException(409, "文件版本已更新，请重新打开资料");
     if (page < 1 || page > 2000) throw new ApiException(400, "预览页不存在");
+    masking.requireOriginal(actor);
     String format = previewFormat(document.mediaType());
     try (var body = verifiedOriginal(document)) {
       var preview = parser.preview(body.input(), format, page);

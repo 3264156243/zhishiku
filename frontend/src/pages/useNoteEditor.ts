@@ -57,7 +57,7 @@ export function useNoteEditor() {
         if (currentRef.current?.id === result.id) {
           savedRef.current = result;
           setSaved(result);
-          const latest = { ...currentRef.current, version: result.version };
+          const latest = result.masked ? result : { ...currentRef.current, version: result.version };
           currentRef.current = latest;
           setDraft(latest);
           setError("");
@@ -96,6 +96,7 @@ export function useNoteEditor() {
   const dirty =
     !!draft &&
     !draft.restricted &&
+    !draft.masked &&
     !!saved &&
     (draft.title !== saved.title || draft.content !== saved.content);
   useEffect(() => {

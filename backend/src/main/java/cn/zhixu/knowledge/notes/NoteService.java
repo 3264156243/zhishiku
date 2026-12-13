@@ -53,6 +53,7 @@ public class NoteService {
   private final JdbcTemplate jdbc;
   private final AccountService accounts;
   private final AuditService audit;
+  private final cn.zhixu.knowledge.security.SensitiveOutput masking;
   private final ContentRepository ids;
   private final NoteOriginService origins;
   private final NoteOrganizationService organization;
@@ -63,6 +64,7 @@ public class NoteService {
       JdbcTemplate jdbc,
       AccountService accounts,
       AuditService audit,
+      cn.zhixu.knowledge.security.SensitiveOutput masking,
       ContentRepository ids,
       NoteOriginService origins,
       NoteOrganizationService organization,
@@ -71,6 +73,7 @@ public class NoteService {
     this.jdbc = jdbc;
     this.accounts = accounts;
     this.audit = audit;
+    this.masking = masking;
     this.ids = ids;
     this.origins = origins;
     this.organization = organization;
@@ -256,19 +259,23 @@ public class NoteService {
             id,
             account.id());
     if (note.version() != expectedVersion) throw ApiException.conflict();
-    String title = oneLine(note.title());
+    var projection = masking.projection(actor);
+    if (archive && projection.restricted())
+      throw new ApiException(403, "脱敏模式下无法打包附件原件，请导出 Markdown。");
+    String title = oneLine(projection.mask(note.title()));
     String safe = safeFilenamePart(title, 55);
     String baseName = "笔记-" + id + (safe.isBlank() ? "" : "-" + safe);
-    String origin = originMarkdown(origins.detail(actor, id));
+    String origin = originMarkdown(origins.detail(actor, id), projection);
     byte[] bytes =
         ("# "
                 + literal(title)
                 + "\n\n"
-                + note.content()
+                + projection.mask(note.content())
                 + "\n"
                 + origin
-                + attachmentMarkdown(snapshot.attachments(), archive))
+                + attachmentMarkdown(snapshot.attachments(), archive, projection))
             .getBytes(StandardCharsets.UTF_8);
+    projection.record("NOTE_EXPORT");
     if (archive) {
       var files =
           snapshot.attachments().stream()
@@ -327,15 +334,18 @@ public class NoteService {
     return "attachments/" + item.id() + "-" + stem + suffix;
   }
 
-  private String attachmentMarkdown(List<NoteAttachmentService.Attachment> items, boolean archive) {
+  private String attachmentMarkdown(
+      List<NoteAttachmentService.Attachment> items,
+      boolean archive,
+      cn.zhixu.knowledge.security.SensitiveOutput.Projection projection) {
     var text = new StringBuilder();
     for (var item : items) {
       if (!item.available()) continue;
       if (text.isEmpty()) text.append("\n## 附件\n\n");
       text.append("- ")
-          .append(literal(oneLine(item.title())))
+          .append(literal(oneLine(projection.mask(item.title()))))
           .append("（")
-          .append(literal(oneLine(item.filename())))
+          .append(literal(oneLine(projection.mask(item.filename()))))
           .append("，版本 ")
           .append(item.revision())
           .append("）");
@@ -364,9 +374,22 @@ public class NoteService {
     return id;
   }
 
+  void requireUnmasked(String actor, Note saved) {
+    if (saved.restricted()) throw ApiException.hidden();
+    var projection = masking.projection(actor);
+    if (!saved.title().equals(projection.mask(saved.title()))
+        || !saved.content().equals(projection.mask(saved.content())))
+      throw new ApiException(403, "该笔记包含已脱敏内容，仅可阅读和导出脱敏文本。");
+  }
+
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Note update(String actor, long id, String title, String content, long version) {
     requireOwned(actor, id, List.of());
+    if (masking.enabled()) {
+      var saved = get(actor, id);
+      if (saved.version() != version) throw ApiException.conflict();
+      requireUnmasked(actor, saved);
+    }
     if (jdbc.update(
             "UPDATE personal_note SET"
                 + " title=?,content=?,version=version+1,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?"
@@ -477,7 +500,9 @@ public class NoteService {
     return text.replace("\\", "\\\\").replaceAll("([`*_{}\\[\\]()#+.!<>|~-])", "\\\\$1");
   }
 
-  private String originMarkdown(NoteOriginService.Origin origin) {
+  private String originMarkdown(
+      NoteOriginService.Origin origin,
+      cn.zhixu.knowledge.security.SensitiveOutput.Projection projection) {
     if (origin == null) return "";
     var text =
         new StringBuilder("\n## 问答来源\n\nAI来源标记：")
@@ -491,13 +516,13 @@ public class NoteService {
             .append("\n\n");
     for (var e : origin.evidence())
       text.append("来源：")
-          .append(literal(e.title()))
+          .append(literal(projection.mask(e.title())))
           .append("；资料ID：")
           .append(e.documentId())
           .append("；版本：")
           .append(e.version())
           .append("\n\n")
-          .append(literal(e.snippet()))
+          .append(literal(projection.mask(e.snippet())))
           .append("\n\n");
     return text.toString();
   }

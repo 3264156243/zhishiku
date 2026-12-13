@@ -61,7 +61,7 @@ export default function Notes({
     const targetId = editor.draft.id;
     setExporting(true);
     try {
-      const saved = await editor.flush();
+      const saved = selected.data?.masked ? selected.data : await editor.flush();
       if (saved && saved.id !== targetId) throw new Error("笔记已切换，请重新导出");
       const response = await fetch(`/api/notes/${targetId}/export?version=${saved?.version ?? editor.draft.version}`, { credentials: "same-origin", cache: "no-store" });
       if (!response.ok) { const error = await response.json().catch(() => ({})); throw new Error(error.message ?? "导出未完成，请刷新后重试"); }
@@ -252,6 +252,12 @@ export default function Notes({
           {!visibleNotes.length && <Empty description={hasFilter ? "没有匹配的笔记" : "还没有笔记"} />}
         </div>
         <div className="note-editor">
+          {selectedSafe && selected.data?.masked ? <section className="note-history-preview">
+            <Alert type="info" message="内容已脱敏，仅可阅读和导出脱敏文本。" />
+            <Button loading={exporting} onClick={() => void exportMarkdown()}>导出脱敏 Markdown</Button>
+            <h3>{selected.data.title}</h3>
+            <pre className="document-content">{selected.data.content}</pre>
+          </section> : <>
           {editor.draft && !selectedSafe ? <div className="note-access-message"><Alert type="warning" message={selected.isPending ? "正在核对笔记权限…" : "笔记当前不可用，正文和历史已隐藏"} description="来源失权、失效或发生版本变化时，转存笔记会受限。可重试或删除自己的笔记。" action={<Button onClick={() => selected.refetch()}>重试笔记</Button>} />{selected.data?.restricted && <Popconfirm title="删除这篇笔记及历史？" onConfirm={removeNote}><Button danger disabled={editor.saving} loading={transitioning}>删除笔记</Button></Popconfirm>}</div> : editor.draft ? (
             <>
               <div className="note-toolbar">
@@ -342,11 +348,12 @@ export default function Notes({
               <p>选择一篇笔记，或新建笔记开始书写。</p>
             </div>
           )}
+          </>}
         </div>
       </div>
       <Drawer
         title="笔记历史版本"
-        open={historyOpen && selectedSafe}
+        open={historyOpen && selectedSafe && !selected.data?.masked}
         onClose={() => setHistoryOpen(false)}
         width="min(650px,100vw)"
         destroyOnHidden

@@ -177,6 +177,7 @@ export interface LibraryCreationOptions {
   types: { libraryType: string; visibilities: string[]; departmentIds: number[] }[];
 }
 export interface Document {
+  originalRestricted?: boolean;
   id: number;
   libraryId: number;
   authorId: number;
@@ -206,6 +207,8 @@ export interface CitationLocation {
   end: number;
 }
 export interface Note {
+  masked?: boolean;
+  archiveRestricted?: boolean;
   restricted?: boolean;
   origin?: "MANUAL" | "CONVERSATION";
   id: number;

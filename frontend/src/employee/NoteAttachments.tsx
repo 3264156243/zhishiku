@@ -126,8 +126,9 @@ export function NoteAttachmentManager({ note, exportEnabled, onClose, onUnavaila
               </li>)}
             </ul>}
             {current.attachments.length > 0 && <div className="note-attachment-export">
-              <NoteExport note={note} enabled={exportEnabled && !working} format="zip" attachmentVersion={current.version}
-                onUnavailable={verifyAfterExport} />
+              {note.archiveRestricted ? <small>脱敏模式下不提供附件原件包。</small> :
+                <NoteExport note={note} enabled={exportEnabled && !working} format="zip" attachmentVersion={current.version}
+                  onUnavailable={verifyAfterExport} />}
               <small>包含笔记与当前可下载的附件。</small>
             </div>}
           </section>

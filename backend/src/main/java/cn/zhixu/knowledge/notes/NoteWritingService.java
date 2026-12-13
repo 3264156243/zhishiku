@@ -112,6 +112,7 @@ public class NoteWritingService {
     long owner = origins.user(actor);
     var note = notes.get(actor, id);
     requireManual(note);
+    notes.requireUnmasked(actor, note);
     var selection =
         NoteWritingSelection.validateSaved(note, version, start, end, operation, language);
     model.requireAvailable(actor);

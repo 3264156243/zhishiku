@@ -34,6 +34,7 @@ export interface DocumentSummary {
 }
 
 export interface SourceDocument extends DocumentSummary {
+  originalRestricted?: boolean
   authorId: number
   byteSize: number
   content?: string
@@ -45,6 +46,8 @@ export interface SourceDocument extends DocumentSummary {
 }
 
 export interface Note {
+  masked?: boolean
+  archiveRestricted?: boolean
   id: number
   title: string
   content: string

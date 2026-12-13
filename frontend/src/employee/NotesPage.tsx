@@ -51,8 +51,8 @@ export function NotesPanel({ notes, noteId, accountId, onSelect, status, unsaved
   const retained = lostAccess ? undefined : detail.data
   const verified = !detail.isError && detail.isFetchedAfterMount
   useEffect(() => {
-    if (noteId != null && (lostAccess || retained?.restricted || retained?.writingBound)) clearNoteDraft(accountId, noteId)
-  }, [accountId, noteId, lostAccess, retained?.restricted, retained?.writingBound])
+    if (noteId != null && (lostAccess || retained?.restricted || retained?.masked || retained?.writingBound)) clearNoteDraft(accountId, noteId)
+  }, [accountId, noteId, lostAccess, retained?.restricted, retained?.masked, retained?.writingBound])
 
   async function create() {
     if (locked.current) return
@@ -75,6 +75,12 @@ export function NotesPanel({ notes, noteId, accountId, onSelect, status, unsaved
         草稿尚未同步。{recoverable.current ? '可在同一标签页恢复。' : '请保留此页面，重新连接后继续编辑。'}
       </p>}
       {retained?.restricted ? <p className="empty">笔记来源受限，正文和历史当前不可访问。</p>
+        : retained?.masked ? verified && <article className="note-revision">
+          <h3>{retained.title}</h3>
+          <p className="updated">内容已脱敏，仅可阅读和导出脱敏文本。</p>
+          <NoteExport note={retained} enabled={verified} onUnavailable={() => void detail.refetch()} />
+          <div className="note-text"><Markdown content={retained.content} /></div>
+        </article>
         : retained ? <NoteEditor key={noteId} initial={retained} verified={verified} accountId={accountId}
           unsaved={unsaved} recoverable={recoverable} read={read} citation={citation} />
         : !detail.isError && <Feedback loading="正在读取笔记…" />}

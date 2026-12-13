@@ -81,7 +81,7 @@ export default function DocumentReader({
   }, [onClose]);
   const published = document.status === "PUBLISHED";
   const canManage = hasPermission(library, "MANAGE");
-  const canDownload = hasPermission(library, "DOWNLOAD");
+  const canDownload = !document.originalRestricted && hasPermission(library, "DOWNLOAD");
   const extension = document.filename.split(".").pop()?.toUpperCase() ?? "FILE";
   async function openOutline() {
     const targets = [...(root.current?.querySelectorAll<HTMLElement>(".source-content .note-markdown-preview h1, .source-content .note-markdown-preview h2, .source-content .note-markdown-preview h3, .source-content .note-markdown-preview h4") ?? [])];

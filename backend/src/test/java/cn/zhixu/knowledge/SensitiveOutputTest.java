@@ -42,6 +42,115 @@ class SensitiveOutputTest {
   @Autowired MockMvc mvc;
   @Autowired SensitiveOutput policy;
   String actor, admin;
+  @Autowired cn.zhixu.knowledge.notes.NoteService notes;
+  @Autowired cn.zhixu.knowledge.notes.NoteSubmissionService submissions;
+  @Autowired cn.zhixu.knowledge.notes.NoteWritingSelection selection;
+
+  @Test
+  void maskedNotesCannotBeSentToWritingOrReview() {
+    long library = content.createLibrary(actor, "接收库", "");
+    long id = notes.create(actor, TITLE, TITLE);
+    denied(() -> submissions.submit(actor, id, 0, library));
+    denied(
+        () ->
+            selection.validate(
+                actor,
+                id,
+                0,
+                0,
+                4,
+                cn.zhixu.knowledge.notes.NoteWritingSelection.Operation.SUMMARIZE,
+                null));
+    assertTrue(submissions.list(actor, id).isEmpty());
+  }
+
+  @Autowired cn.zhixu.knowledge.notes.NoteAttachmentService attachments;
+  @Autowired cn.zhixu.knowledge.content.GovernanceService governance;
+  @Autowired cn.zhixu.knowledge.content.RevisionService revisions;
+
+  private long publish() {
+    long lib = content.createLibrary(actor, "测试库", "");
+    content.member(actor, lib, accounts.require(admin).id(), "REVIEWER");
+    long doc = content.upload(actor, lib, PHONE + ".txt", TITLE.getBytes(StandardCharsets.UTF_8));
+    content.transition(actor, doc, 0, "submit");
+    content.transition(admin, doc, 1, "approve");
+    return doc;
+  }
+
+  private void denied(org.junit.jupiter.api.function.Executable operation) {
+    assertEquals(403, assertThrows(cn.zhixu.knowledge.common.ApiException.class, operation).status);
+  }
+
+  @Test
+  void originalsNeverStartForRestrictedReaders() throws Exception {
+    long doc = publish();
+    long rev = content.read(actor, doc).contentRevision();
+    assertTrue(read(actor, "/api/documents/" + doc, 200).contains("\"originalRestricted\":true"));
+    cn.zhixu.knowledge.storage.DownloadTarget never = (name, size) -> fail("response started");
+    denied(() -> governance.download(actor, doc, never));
+    denied(() -> governance.preview(actor, doc, rev, 1));
+    denied(() -> revisions.download(actor, doc, rev, never));
+    denied(() -> revisions.sourcePreview(actor, doc, rev, 1));
+    for (String suffix : new String[] {"", "/source"}) {
+      String text = read(actor, "/api/documents/" + doc + "/versions/" + rev + suffix, 200);
+      assertTrue(text.contains("138＊＊＊＊8000"));
+      assertFalse(text.contains(PHONE) || text.contains(ID));
+    }
+    long note = notes.create(actor, "普通笔记", "内容");
+    var file = attachments.add(actor, note, 0, doc, rev).attachments().getFirst();
+    denied(() -> attachments.download(actor, note, file.id(), never));
+    assertFalse(read(actor, "/api/notes/" + note + "/attachments", 200).contains(PHONE));
+    assertFalse(
+        read(actor, "/api/notes/" + note + "/export?version=0&attachmentVersion=1", 200)
+            .contains(PHONE));
+  }
+
+  @Test
+  void maskedNotesAreReadOnlyAndMarkdownIsRedacted() throws Exception {
+    long id = notes.create(actor, TITLE, TITLE);
+    String path = "/api/notes/" + id;
+    for (String uri :
+        new String[] {
+          "/api/notes", path, path + "/history", path + "/history/0", "/api/notes/search"
+        }) {
+      String text = read(actor, uri, 200);
+      assertTrue(text.contains("138＊＊＊＊8000"));
+      assertFalse(text.contains(PHONE) || text.contains(ID) || text.contains("蓝鲸计划"));
+    }
+    assertTrue(read(actor, path, 200).contains("\"masked\":true"));
+    assertTrue(read(actor, path, 200).contains("\"archiveRestricted\":true"));
+    read(admin, path, 404);
+    denied(() -> notes.update(actor, id, "改名", "覆盖", 0));
+    assertEquals(TITLE, notes.get(actor, id).content());
+    var output = new java.io.ByteArrayOutputStream();
+    notes.exportMarkdown(
+        actor,
+        id,
+        0,
+        (name, length) -> {
+          assertFalse(name.contains(PHONE));
+          return output;
+        });
+    String result = output.toString(StandardCharsets.UTF_8);
+    assertTrue(result.contains("138＊＊＊＊8000"));
+    assertFalse(result.contains(PHONE) || result.contains(ID) || result.contains("蓝鲸计划"));
+    denied(() -> notes.export(actor, id, 0, 0L, true, (name, size) -> fail("archive started")));
+    long clean = notes.create(actor, "资料", "未命中");
+    assertEquals("新内容", notes.update(actor, clean, "资料", "新内容", 0).content());
+  }
+
+  @Test
+  void exemptOwnerCanDownloadButCannotReadForeignNotes() throws Exception {
+    long library = content.createLibrary(admin, "管理库", "");
+    content.member(admin, library, accounts.require(actor).id(), "REVIEWER");
+    long doc = content.upload(admin, library, "测试.txt", TITLE.getBytes(StandardCharsets.UTF_8));
+    content.transition(admin, doc, 0, "submit");
+    content.transition(actor, doc, 1, "approve");
+    var output = new java.io.ByteArrayOutputStream();
+    governance.download(admin, doc, (name, size) -> output);
+    assertEquals(TITLE, output.toString(StandardCharsets.UTF_8));
+    read(admin, "/api/notes/" + notes.create(actor, TITLE, TITLE), 404);
+  }
 
   @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
   cn.zhixu.knowledge.conversation.MockAnswerModel model;

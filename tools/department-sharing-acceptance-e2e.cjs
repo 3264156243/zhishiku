@@ -12,12 +12,13 @@ const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '..');
 const local = path.join(root, '.local');
 const selected = process.argv[2];
-assert(/^05[1345]-0[123]$/.test(selected || ''), 'Choose a TC-051, 053, 054 or 055 case');
+const masking = selected === 'masking';
+assert(masking || /^05[1345]-0[123]$/.test(selected || ''), 'Choose masking or a TC-051, 053, 054 or 055 case');
 const comments = selected.startsWith('053-');
 const notifications = selected.startsWith('054-');
 const leases = selected.startsWith('055-');
-const round = notifications || leases ? 149 : 148;
-const caseId = 'TC-' + selected;
+const round = masking ? 153 : notifications || leases ? 149 : 148;
+const caseId = masking ? 'DEV-153' : 'TC-' + selected;
 const run = fs.mkdtempSync(path.join(local, 'round' + round + '-' + selected + '-'));
 const playwright = process.env.PLAYWRIGHT_MODULE || path.join(
   fs.readFileSync(path.join(local, 'p5-current-acceptance-path.txt'), 'utf8').trim(),
@@ -31,7 +32,7 @@ const timeoutMs = 18_000;
 const name = '部门共享验收专用知识库';
 const folder = '不对无权限账号显示的文件夹';
 const title = '部门共享验收原文';
-const body = '部门共享验收正文，只有被授权的读者可以查看。';
+const body = masking ? '联系 13800138000' : '部门共享验收正文，只有被授权的读者可以查看。';
 let java, javaPort, serverLog = '', launchError, logStream, preview, browser, api, ui, baseline, failure, browserVersion;
 let frontendEntrypointSha256, adminEntrypointSha256;
 
@@ -42,7 +43,8 @@ const button = (within, name) => within.getByRole('button', { name, exact: true 
 const pass = name => { checks.push({ name, status: 'passed' }); console.log('PASS ' + name); };
 
 function javaClasspath() {
-  const report = path.join(root, 'backend/target/surefire-reports/TEST-cn.zhixu.knowledge.WorkspaceSignalsTest.xml');
+  const report = path.join(root, 'backend/target/surefire-reports/TEST-cn.zhixu.knowledge.' +
+    (masking ? 'SensitiveOutputTest' : 'WorkspaceSignalsTest') + '.xml');
   const xml = fs.readFileSync(report, 'utf8');
   const value = xml.match(/<property name="java\.class\.path" value="([^"]+)"/u)?.[1];
   assert(value && value.includes('h2-') && value.includes('test-classes'), 'Run Maven test compilation before the fixture');
@@ -71,6 +73,7 @@ async function startApi() {
       KNOWLEDGE_ANSWER_PROVIDER: 'mock', KNOWLEDGE_ANSWER_MANAGEMENT_ENABLED: 'false',
       KNOWLEDGE_ANSWER_QUERY_REWRITE_ENABLED: 'false', KNOWLEDGE_EMBEDDING_API_KEY: '',
       KNOWLEDGE_WRITING_ENABLED: 'false',
+      KNOWLEDGE_MASK_ENABLED: String(masking),
     },
   });
   java.on('error', error => { launchError = error; });
@@ -204,7 +207,7 @@ async function seed(admin) {
   await call(admin, 'post', doc + '/transition', { action: 'approve', version: pending.version });
   const published = await call(admin, 'get', doc);
   assert.equal(published.status, 'PUBLISHED');
-  assert.equal(published.content.trim(), body);
+  assert.equal(published.content.trim(), masking ? '联系 138＊＊＊＊8000' : body);
   const collection = await call(admin, 'post', lib + '/folders', { name: folder, version: 0 });
   assert((await call(admin, 'get', lib + '/folders')).some(row => row.id === collection.id && row.name === folder));
   assert.equal((await call(admin, 'get', '/statistics/assets?libraryId=' + library)).published, 1);
@@ -405,7 +408,8 @@ async function main() {
   await startBrowser();
   const helpers = { ...ctx, selected, caseId, call, hit, login, account, openAs, button, screenshot, pass,
     title, body, name, delay, ui, browser, secrets };
-  if (notifications) await require('./workspace-notifications-acceptance-e2e.cjs')(helpers);
+  if (masking) await require('./sensitive-output-e2e.cjs')(helpers);
+  else if (notifications) await require('./workspace-notifications-acceptance-e2e.cjs')(helpers);
   else if (leases) await require('./edit-lease-acceptance-e2e.cjs')(helpers);
   else if (comments) await require('./document-comments-acceptance-e2e.cjs')(
     selected, { ...ctx, call, openAs, button, screenshot, pass, title });
@@ -440,7 +444,8 @@ main().catch(error => {
   }
   const series = { '051': 'department-sharing', '053': 'document-comments',
     '054': 'workspace-notifications', '055': 'edit-lease' }[selected.slice(0, 3)];
-  const destination = path.join(root, 'docs/evidence', series + '-acceptance-' + selected + '-summary.json');
+  const destination = path.join(root, 'docs/evidence', masking ? 'sensitive-output-dev-summary.json' :
+    series + '-acceptance-' + selected + '-summary.json');
   const status = failure ? 'failed' : 'passed';
   const result = {
     round, recordedAt: new Date().toISOString(), status,

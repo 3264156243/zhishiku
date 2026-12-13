@@ -44,6 +44,7 @@ public class RevisionService {
   private final ContentRepository content;
   private final AccountService accounts;
   private final AuditService audit;
+  private final cn.zhixu.knowledge.security.SensitiveOutput masking;
   private final LocalObjectStore storage;
   private final TextPayloadRepository payloads;
   private final DocumentEditLeaseService editLeases;
@@ -56,6 +57,7 @@ public class RevisionService {
       ContentRepository content,
       AccountService accounts,
       AuditService audit,
+      cn.zhixu.knowledge.security.SensitiveOutput masking,
       LocalObjectStore storage,
       TextPayloadRepository payloads,
       cn.zhixu.knowledge.search.SearchIndexRepository searchIndex,
@@ -68,6 +70,7 @@ public class RevisionService {
     this.content = content;
     this.accounts = accounts;
     this.audit = audit;
+    this.masking = masking;
     this.storage = storage;
     this.payloads = payloads;
     this.searchIndex = searchIndex;
@@ -238,6 +241,7 @@ public class RevisionService {
       String actor, long document, long number, int page) throws java.io.IOException {
     requireDownloadAccount(actor);
     requireRevision(actor, document, number);
+    masking.requireOriginal(actor);
     if (page < 1 || page > 2000) throw new ApiException(400, "预览页不存在");
     record Source(String media, String state, String key, byte[] bytes, long size, String hash) {}
     var source =
@@ -796,6 +800,7 @@ public class RevisionService {
     requireRevision(actor, document, number);
     if (!content.canDownload(initial.libraryId(), accounts.require(actor).id()))
       throw ApiException.forbidden();
+    masking.requireOriginal(actor);
     record Source(String filename, String key, byte[] bytes, long size, String hash) {}
     var source =
         jdbc.queryForObject(

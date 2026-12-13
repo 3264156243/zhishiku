@@ -53,6 +53,11 @@ public class SensitiveOutput {
     return enabled;
   }
 
+  public void requireOriginal(String actor) {
+    if (projection(actor).restricted())
+      throw new cn.zhixu.knowledge.common.ApiException(403, "当前脱敏策略禁止查看或下载原件，请查看提取文本。");
+  }
+
   public Projection projection(String actor) {
     boolean restricted =
         enabled && !(accounts.require(actor).systemRole().equals("ADMIN") && exemptAdmin);

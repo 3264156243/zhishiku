@@ -100,7 +100,7 @@ public class NoteSubmissionService {
     var sources = sourcePlan(actor, uid, noteId);
     if (!initialSources.equals(sources)) throw ApiException.conflict();
     var note = notes.get(actor, noteId);
-    if (note.restricted()) throw ApiException.hidden();
+    notes.requireUnmasked(actor, note);
     var origin = origins.detail(actor, noteId);
     var previous =
         jdbc.query(

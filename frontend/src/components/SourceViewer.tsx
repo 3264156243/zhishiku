@@ -44,7 +44,8 @@ export default function SourceViewer({ document, match, onSelection, annotation,
   const firstPage = initialPage && Number.isSafeInteger(initialPage) && initialPage > 0 ? initialPage : sourcePage(document, match);
   const citationKey = citation ? `${citation.contentRevision}:${citation.kind}:${citation.segmentIndex}:${citation.start}:${citation.end}:${citation.page}` : "";
   const previewFailure = useRef(onPreviewError); previewFailure.current = onPreviewError;
-  const [view, setView] = useState<View>("source"), [page, setPage] = useState(firstPage);
+  const [preferredView, setView] = useState<View>("source"), [page, setPage] = useState(firstPage);
+  const view = document.originalRestricted ? "extracted" : preferredView;
   const [pages, setPages] = useState(0), [pageDraft, setPageDraft] = useState<number | null>(page);
   const [preview, setPreview] = useState<Preview>(), [error, setError] = useState("");
   const [retry, setRetry] = useState(0), [zoom, setZoom] = useState<Zoom>(extension === "xlsx" ? 100 : "fit");
@@ -139,7 +140,8 @@ export default function SourceViewer({ document, match, onSelection, annotation,
   return <section className={`source-viewer source-viewer-${mode}`} aria-label={readerLabel} data-reader-type={extension}>
     <div className="source-viewer-topbar">
       <div className="source-viewer-identity"><span className="source-reader-name">{readerLabel}</span>
-        {options.length > 1 ? <Segmented<View> aria-label="资料查看方式" options={options} value={view} onChange={value => { setView(value); setHand(false); }} /> : <span className="source-viewer-format">{extension.toUpperCase() || "文件"}</span>}
+        {document.originalRestricted ? <span className="source-viewer-format">脱敏模式 · 仅显示提取文字</span>
+          : options.length > 1 ? <Segmented<View> aria-label="资料查看方式" options={options} value={view} onChange={value => { setView(value); setHand(false); }} /> : <span className="source-viewer-format">{extension.toUpperCase() || "文件"}</span>}
       </div>
       <div className="source-viewer-tools">
         {extension === "txt" && <><Tool label="文本字号"><Select<number> aria-label="文本字号" className="source-text-size" value={fontSize} onChange={setFontSize} options={[14, 16, 17, 18, 20, 24].map(value => ({ value, label: `${value}号` }))} /></Tool>

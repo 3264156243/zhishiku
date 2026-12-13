@@ -39,6 +39,7 @@ public class NoteWritingSelection {
       Operation operation,
       String targetLanguage) {
     var note = notes.get(actor, id);
+    notes.requireUnmasked(actor, note);
     return validateSaved(note, version, start, end, operation, targetLanguage);
   }
 
