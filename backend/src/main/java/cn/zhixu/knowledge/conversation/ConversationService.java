@@ -198,6 +198,7 @@ public class ConversationService {
 
   private final JdbcTemplate jdbc;
   private final AccountService accounts;
+  private final cn.zhixu.knowledge.security.SensitiveOutput masking;
   private final ContentRepository content;
   private final FulltextSearchService search;
   private final HybridAnswerRetrieval hybridRetrieval;
@@ -215,6 +216,7 @@ public class ConversationService {
   public ConversationService(
       JdbcTemplate jdbc,
       AccountService accounts,
+      cn.zhixu.knowledge.security.SensitiveOutput masking,
       ContentRepository content,
       FulltextSearchService search,
       HybridAnswerRetrieval hybridRetrieval,
@@ -232,6 +234,7 @@ public class ConversationService {
           boolean queryRewriteEnabled) {
     this.jdbc = jdbc;
     this.accounts = accounts;
+    this.masking = masking;
     this.content = content;
     this.search = search;
     this.hybridRetrieval = hybridRetrieval;
@@ -1374,6 +1377,7 @@ public class ConversationService {
   public Conversation update(String actor, long id, long version, String title, String state) {
     var c = owned(actor, id, true);
     if (c.version() != version) throw ApiException.conflict();
+    if (masking.projection(actor).mask(c.title()).equals(title)) title = c.title();
     ensureNoActiveGeneration(user(actor), id);
     if (!List.of("ACTIVE", "ARCHIVED").contains(state == null ? "" : state))
       throw new ApiException(400, "会话状态无效");
@@ -1976,14 +1980,15 @@ public class ConversationService {
     if (c.version() != version) throw ApiException.conflict();
     ensureNoActiveGeneration(user(actor), id);
     var d = view(actor, c);
-    var body = new StringBuilder("# ").append(md(c.title())).append("\n\n");
+    var projection = masking.projection(actor);
+    var body = new StringBuilder("# ").append(md(projection.mask(c.title()))).append("\n\n");
     for (var t : d.turns()) {
       body.append("## 问题\n\n")
-          .append(md(t.question()))
+          .append(md(projection.mask(t.question())))
           .append("\n\n时间：")
           .append(t.createdAt())
           .append("\n\n")
-          .append(md(t.answer()))
+          .append(md(projection.mask(t.answer())))
           .append("\n\n模型：")
           .append(t.prompt().source().equals("NOT_CALLED") ? "未调用" : md(t.engine()))
           .append("\n\n策略：")
@@ -2021,7 +2026,7 @@ public class ConversationService {
         if (e.unavailable()) body.append("来源当前不可用，摘录已隐藏。\n\n");
         else {
           body.append("来源：")
-              .append(md(e.title()))
+              .append(md(projection.mask(e.title())))
               .append("；资料ID：")
               .append(e.documentId())
               .append("；版本：")
@@ -2038,10 +2043,10 @@ public class ConversationService {
                 .append(index)
                 .append(">)\n\n");
           }
-          body.append(md(e.snippet())).append("\n\n");
+          body.append(md(projection.mask(e.snippet()))).append("\n\n");
           if (e.location() != null) {
             body.append("原文位置：")
-                .append(md(e.location().label()))
+                .append(md(projection.mask(e.location().label())))
                 .append("；内容版本：V")
                 .append(e.location().contentRevision())
                 .append("\n\n");
@@ -2051,6 +2056,7 @@ public class ConversationService {
     }
     user(actor);
     byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+    projection.record("CHAT_EXPORT");
     var out = target.begin("会话-" + id + ".md", bytes.length);
     out.write(bytes);
     out.flush();

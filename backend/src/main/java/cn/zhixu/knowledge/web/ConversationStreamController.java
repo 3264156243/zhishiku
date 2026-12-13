@@ -22,6 +22,7 @@ public class ConversationStreamController {
   private final AccountService accounts;
   private final Clock clock;
   private final ObjectMapper mapper;
+  private final cn.zhixu.knowledge.security.SensitiveOutput masking;
   // Bounded synchronous servlet streams; no request-context transfer to worker threads.
   private final Semaphore capacity = new Semaphore(4);
   private final Set<String> actors = ConcurrentHashMap.newKeySet();
@@ -30,11 +31,13 @@ public class ConversationStreamController {
       WebConversationService web,
       ConversationService conversations,
       AccountService accounts,
+      cn.zhixu.knowledge.security.SensitiveOutput masking,
       Clock clock,
       ObjectMapper mapper) {
     this.web = web;
     this.conversations = conversations;
     this.accounts = accounts;
+    this.masking = masking;
     this.clock = clock;
     this.mapper = mapper;
   }
@@ -97,7 +100,10 @@ public class ConversationStreamController {
       web.send(actor, id, version, key, question, retry, request);
       var expected = conversations.deliveryTurn(actor, id, key, null);
       // Structured answer and citations have been validated and saved before any text frame.
-      String answer = expected.answer();
+      // Apply rules before splitting frames so a number cannot straddle the boundary.
+      var projection = masking.projection(actor);
+      String answer = projection.mask(expected.answer());
+      projection.record("CHAT_STREAM");
       if (answer.length() > 24000) throw new ApiException(500, "回答长度超出输出限制");
       for (int start = 0; start < answer.length(); ) {
         int end =
