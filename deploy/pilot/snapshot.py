@@ -2,7 +2,6 @@
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import json
 import os
@@ -156,6 +155,7 @@ def capture(path, storage, rows, counts, dump):
 
 @contextmanager
 def project_lock():
+    import fcntl
     expect_directory(PILOT)
     if PILOT.resolve() != PILOT or not (PILOT / "compose.yaml").is_file():
         raise RuntimeError("Expected the dedicated pilot deployment directory.")
@@ -164,7 +164,7 @@ def project_lock():
         yield
 
 
-def create():
+def create(protection=None):
     container = compose("ps", "-q", "db").stdout.decode().strip()
     api = compose("ps", "-q", "api").stdout.decode().strip()
     if not container or not api:
@@ -196,7 +196,14 @@ def create():
             raise RuntimeError("The API is still active. A consistent snapshot requires it to stop.")
         manifest = capture(partial, PILOT / "data/storage", query(container, secret, REFERENCES),
                            query(container, secret, COUNTS), dump)
-        partial.rename(final)
+        if protection:
+            import snapshot_vault
+            version, key = protection
+            final = backups / (stamp + "-" + version + ".zxb")
+            snapshot_vault.seal(partial, final, version, key)
+            shutil.rmtree(partial)
+        else:
+            partial.rename(final)
         print(f"{final} verified, {len(manifest['objects'])} original objects.", flush=True)
     except BaseException:
         if partial.is_dir() and not partial.is_symlink():
@@ -275,10 +282,29 @@ def main():
     commands.add_parser("create").add_argument("--maintenance", action="store_true", required=True)
     for action in ["verify", "drill"]:
         commands.add_parser(action).add_argument("snapshot", type=Path)
+    parser.add_argument("--key-file", type=Path)
+    parser.add_argument("--key-version")
     args = parser.parse_args()
+    protection = None
+    if args.key_file is not None or args.key_version is not None:
+        import snapshot_vault
+        if not args.key_file or not snapshot_vault.VERSION.fullmatch(args.key_version or ""):
+            parser.error("Provide both --key-file and --key-version before the command.")
+        if args.key_file.resolve().is_relative_to(PILOT.resolve()):
+            parser.error("Keep backup keys outside the deployment directory.")
+        protection = (args.key_version, snapshot_vault.key_bytes(args.key_file))
+    elif os.getenv("ZHIXU_REQUIRE_ENCRYPTED_BACKUPS", "0") != "0":
+        parser.error("Encrypted backups required.")
     with project_lock():
         if args.action == "create":
-            create()
+            create(protection)
+        elif protection:
+            if args.action == "verify":
+                manifest = snapshot_vault.unpack(args.snapshot, *protection)
+                print(f"Verified {len(manifest['objects'])} encrypted original objects.")
+            else:
+                with snapshot_vault.restored(args.snapshot, *protection, PILOT) as folder:
+                    drill(folder)
         else:
             snapshot = args.snapshot.absolute()
             if args.action == "verify":
